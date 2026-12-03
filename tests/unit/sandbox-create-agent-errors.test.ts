@@ -179,6 +179,48 @@ describe("SandboxInstance.create on a transient authentication failure", () => {
     expect(error).toMatchObject({ retryable: true, retry_after: 3600 });
   });
 
+  it("retries at once on Retry-After: 0", async () => {
+    mockedCreate.mockResolvedValue(
+      ({
+        error: { code: "AUTHENTICATION_UNAVAILABLE", message: "Unable to verify credentials, please retry" },
+        response: new Response(null, { status: 503, headers: { "Retry-After": "0" } }),
+        request: {},
+      }) as never,
+    );
+
+    const pending = SandboxInstance.create({ name: "agent-errors" }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await pending;
+
+    expect(mockedCreate).toHaveBeenCalledTimes(CREATE_AUTH_RETRIES + 1);
+    expect(error).toMatchObject({ retryable: true, retry_after: 0 });
+  });
+
+  it.each([
+    ["the error envelope", { error: { code: "AUTHENTICATION_UNAVAILABLE", message: "Unable to verify credentials" } }],
+    ["v1 details", { code: 503, message: "Unable to verify credentials", details: { error_code: "AUTHENTICATION_UNAVAILABLE" } }],
+  ])("retries a 503 AUTHENTICATION_UNAVAILABLE named in %s", async (_, body) => {
+    mockedCreate.mockResolvedValue(failed(503, body));
+
+    const pending = SandboxInstance.create({ name: "agent-errors" }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const error = await pending;
+
+    expect(mockedCreate).toHaveBeenCalledTimes(CREATE_AUTH_RETRIES + 1);
+    expect(error).toMatchObject({ code: "AUTHENTICATION_UNAVAILABLE", retryable: true });
+  });
+
+  it("does not retry a v1 WORKSPACE_ACCESS_DENIED sent with the generic code UNAUTHORIZED", async () => {
+    mockedCreate.mockResolvedValue(
+      failed(403, { code: "UNAUTHORIZED", message: "No access to this workspace", details: { error_code: "WORKSPACE_ACCESS_DENIED" } }),
+    );
+
+    const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+    expect(mockedCreate).toHaveBeenCalledTimes(1);
+    expect(error).toMatchObject({ code: "WORKSPACE_ACCESS_DENIED", status: 403 });
+  });
+
   it("does not wait between create attempts past the create timeout", async () => {
     mockedCreate.mockResolvedValue(
       ({
@@ -469,6 +511,26 @@ describe("SandboxInstance.create on a limit or an edge block", () => {
     );
   });
 
+  it("reads retryable and the wait from the error envelope", async () => {
+    const body = { error: { code: "WORKSPACE_RATE_LIMIT_EXCEEDED", message: "Too many sandbox creations", retryable: false, retry_after: 4 } };
+    mockedCreate.mockResolvedValueOnce(rejected(429, body));
+    const quota = { error: { code: "QUOTA_EXCEEDED", message: "Sandbox quota exceeded", retryable: true, retry_after: "6" } };
+    mockedCreate.mockResolvedValueOnce(rejected(429, quota));
+
+    const first = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+    const second = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+    expect(first).toMatchObject({ code: "WORKSPACE_RATE_LIMIT_EXCEEDED", retryable: false });
+    expect(first).not.toHaveProperty("retry_after");
+    expect((first as Error).message).toBe(
+      "Too many sandbox creations (HTTP 429 WORKSPACE_RATE_LIMIT_EXCEEDED: too many creations in flight in this workspace; the server says not to retry)",
+    );
+    expect(second).toMatchObject({ code: "QUOTA_EXCEEDED", retryable: true, retry_after: 6 });
+    expect((second as Error).message).toBe(
+      "Sandbox quota exceeded (HTTP 429 QUOTA_EXCEEDED: retry after 6 s: https://docs.blaxel.ai/Security/Quotas)",
+    );
+  });
+
   it("prefers the Retry-After header over the body's retry_after", async () => {
     const body = { code: "WORKSPACE_RATE_LIMIT_EXCEEDED", message: "Too many sandbox creations", status_code: 429, retryable: true, retry_after: 4 };
     mockedCreate.mockResolvedValueOnce(rejected(429, body, { "Retry-After": "9" }));
@@ -631,7 +693,8 @@ describe("SandboxInstance.create throws a SandboxCreateError", () => {
 
     const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
 
-    expect((error as Error).message).toBe("Sandbox name is taken (HTTP 409)");
+    expect(error).toMatchObject({ code: "CONFLICT", status: 409 });
+    expect((error as Error).message).toBe("Sandbox name is taken (HTTP 409 CONFLICT)");
   });
 
   it("says a quota error can be retried when the server says so", async () => {
@@ -659,18 +722,22 @@ describe("SandboxInstance.create throws a SandboxCreateError", () => {
     );
   });
 
-  it.each([
-    [429, "QUOTA_EXCEEDED"],
-    [400, "QUOTA_EXCEEDED"],
-    [429, "WORKSPACE_RATE_LIMIT_EXCEEDED"],
-    [429, "RATE_LIMIT_EXCEEDED"],
-    [503, "AUTHENTICATION_UNAVAILABLE"],
-    [403, "AUTHENTICATION_FAILED"],
-  ].flatMap(([status, code]) =>
-    [undefined, "true", "false"].flatMap((header) =>
-      [undefined, true, false].map((retryable) => [status, code, header, retryable] as const),
+  it.each(
+    (
+      [
+        [429, "QUOTA_EXCEEDED"],
+        [400, "QUOTA_EXCEEDED"],
+        [429, "WORKSPACE_RATE_LIMIT_EXCEEDED"],
+        [429, "RATE_LIMIT_EXCEEDED"],
+        [503, "AUTHENTICATION_UNAVAILABLE"],
+        [403, "AUTHENTICATION_FAILED"],
+      ] as const
+    ).flatMap(([status, code]) =>
+      ([undefined, "true", "false"] as const).flatMap((header) =>
+        ([undefined, true, false] as const).map((retryable) => [status, code, header, retryable] as const),
+      ),
     ),
-  ))("keeps retryable and the message in agreement: %i %s, X-Should-Retry %s, body retryable %s", async (status, code, header, retryable) => {
+  )("keeps retryable and the message in agreement: %i %s, X-Should-Retry %s, body retryable %s", async (status, code, header, retryable) => {
     vi.useFakeTimers();
     const body = { code, message: "refused", status_code: status, ...(retryable === undefined ? {} : { retryable }) };
     mockedCreate.mockResolvedValue(rejected(status, body, header === undefined ? {} : { "X-Should-Retry": header }));
