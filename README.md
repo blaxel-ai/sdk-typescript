@@ -46,9 +46,11 @@ codes), and body types: `BlaxelApiErrorBody`, `BlaxelActionErrorBody`,
 `SandboxInstance.create` throws a `SandboxCreateError` (an `Error`) when the
 API refuses the creation. It keeps every field of the API's error body and adds
 `code` (the registered code, such as `QUOTA_EXCEEDED`), `status` (the HTTP
-status), `requestId`, `retryable` and, when the API sends them, `retry_after`,
-`action` and `docs_url`. Its `message` names the status and code, and
-`err.body` holds the raw body. Other calls throw what they did before: raw
+status), `requestId`, `retryable`, `retry_after` (seconds to wait, set only when
+`retryable` is true) and, when the API sends them, `action` and `docs_url`. Its
+`message` names the status and code and agrees with `retryable`, and `err.body`
+holds the raw body, including any field named like an `Error` member (`name`,
+`stack`, `body`, `response`), which is not copied onto the error. Other calls throw what they did before: raw
 control-plane bodies, existing sandbox error classes, plain `Error`, or
 text/HTML bodies. `isBlaxelError` is true only for the shapes the SDK throws for
 API errors (`BlaxelErrorLike`): `ResponseError` (including
