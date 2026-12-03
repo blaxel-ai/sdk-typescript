@@ -160,6 +160,42 @@ describe("SandboxInstance.create on a transient authentication failure", () => {
     expect((error as { message: string }).message).toContain("the server says not to retry");
   });
 
+  it("caps the server's Retry-After between create attempts", async () => {
+    mockedCreate.mockResolvedValue(
+      ({
+        error: { code: "AUTHENTICATION_UNAVAILABLE", message: "Unable to verify credentials, please retry" },
+        response: new Response(null, { status: 503, headers: { "Retry-After": "3600" } }),
+        request: {},
+      }) as never,
+    );
+
+    const pending = SandboxInstance.create({ name: "agent-errors" }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(mockedCreate).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(10_000);
+    const error = await pending;
+
+    expect(mockedCreate).toHaveBeenCalledTimes(CREATE_AUTH_RETRIES + 1);
+    expect(error).toMatchObject({ retryable: true, retry_after: 3600 });
+  });
+
+  it("does not wait between create attempts past the create timeout", async () => {
+    mockedCreate.mockResolvedValue(
+      ({
+        error: { code: "AUTHENTICATION_UNAVAILABLE", message: "Unable to verify credentials, please retry" },
+        response: new Response(null, { status: 503, headers: { "Retry-After": "3600" } }),
+        request: {},
+      }) as never,
+    );
+
+    const pending = SandboxInstance.create({ name: "agent-errors" }, { timeout: 3 }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(3_000);
+    const error = await pending;
+
+    expect(mockedCreate).toHaveBeenCalledTimes(2);
+    expect(error).toBeInstanceOf(SandboxCreateError);
+  });
+
   it.each([
     [401, { code: "TOKEN_REVOKED", message: "Token has been revoked", status_code: 401 }],
     [403, { code: "UNAUTHORIZED_WORKSPACE", message: "You don't have write access to this workspace", status_code: 403 }],
@@ -433,14 +469,14 @@ describe("SandboxInstance.create on a limit or an edge block", () => {
     );
   });
 
-  it("prefers the retry_after the API sends over the header", async () => {
+  it("prefers the Retry-After header over the body's retry_after", async () => {
     const body = { code: "WORKSPACE_RATE_LIMIT_EXCEEDED", message: "Too many sandbox creations", status_code: 429, retryable: true, retry_after: 4 };
     mockedCreate.mockResolvedValueOnce(rejected(429, body, { "Retry-After": "9" }));
 
     const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
 
-    expect(error).toMatchObject({ retryable: true, retry_after: 4 });
-    expect((error as { message: string }).message).toMatch(/retry after 4 s\)$/);
+    expect(error).toMatchObject({ retryable: true, retry_after: 9 });
+    expect((error as { message: string }).message).toMatch(/retry after 9 s\)$/);
   });
 
   it("says a 429 RATE_LIMIT_EXCEEDED is retryable", async () => {
@@ -559,6 +595,112 @@ describe("SandboxInstance.create throws a SandboxCreateError", () => {
 
     expect(error).toMatchObject({ code: "WORKSPACE_RATE_LIMIT_EXCEEDED", status: 429, retryable: true, retry_after: 1 });
     expect((error as Error).message).toMatch(/\(HTTP 429 WORKSPACE_RATE_LIMIT_EXCEEDED: .*; retry after 1 s\)$/);
+  });
+
+  it.each(["response", "body", "name", "stack", "toJSON", "constructor", "__proto__"])(
+    "keeps its own %s when the body has a field of that name",
+    async (key) => {
+      const raw = JSON.parse(`{"code":"CONFLICT","message":"taken","status_code":409,"${key}":{"from":"the server"}}`) as Record<string, unknown>;
+      mockedCreate.mockResolvedValue(rejected(409, raw));
+
+      const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(SandboxCreateError);
+      const err = error as SandboxCreateError;
+      expect(err.constructor).toBe(SandboxCreateError);
+      expect(err.name).toBe("SandboxCreateError");
+      expect(err.body).toBe(raw);
+      expect(err.response).toBeInstanceOf(Response);
+      expect(err.message).toBe("taken (HTTP 409 CONFLICT)");
+      expect(typeof err.stack).toBe("string");
+      expect(JSON.parse(JSON.stringify(err))).toMatchObject({ code: "CONFLICT", status: 409, message: "taken (HTTP 409 CONFLICT)" });
+    },
+  );
+
+  it("takes the message from the error field of an older body", async () => {
+    mockedCreate.mockResolvedValue(rejected(404, { code: 404, error: "Workspace not found" }));
+
+    const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: 404, status: 404 });
+    expect((error as Error).message).toBe("Workspace not found (HTTP 404)");
+  });
+
+  it("takes the message from the error envelope", async () => {
+    mockedCreate.mockResolvedValue(rejected(409, { error: { code: "CONFLICT", message: "Sandbox name is taken" } }));
+
+    const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+    expect((error as Error).message).toBe("Sandbox name is taken (HTTP 409)");
+  });
+
+  it("says a quota error can be retried when the server says so", async () => {
+    const body = { code: "QUOTA_EXCEEDED", message: "Sandbox quota exceeded", status_code: 429 };
+    mockedCreate.mockResolvedValue(rejected(429, body, { "X-Should-Retry": "true", "Retry-After": "30" }));
+
+    const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: "QUOTA_EXCEEDED", retryable: true, retry_after: 30 });
+    expect((error as Error).message).toBe(
+      "Sandbox quota exceeded (HTTP 429 QUOTA_EXCEEDED: retry after 30 s: https://docs.blaxel.ai/Security/Quotas)",
+    );
+  });
+
+  it("says a rate limit cannot be retried when the body says so", async () => {
+    const body = { code: "WORKSPACE_RATE_LIMIT_EXCEEDED", message: "Too many sandbox creations", status_code: 429, retryable: false };
+    mockedCreate.mockResolvedValue(rejected(429, body, { "Retry-After": "1" }));
+
+    const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: "WORKSPACE_RATE_LIMIT_EXCEEDED", retryable: false });
+    expect(error).not.toHaveProperty("retry_after");
+    expect((error as Error).message).toBe(
+      "Too many sandbox creations (HTTP 429 WORKSPACE_RATE_LIMIT_EXCEEDED: too many creations in flight in this workspace; the server says not to retry)",
+    );
+  });
+
+  it.each([
+    [429, "QUOTA_EXCEEDED"],
+    [400, "QUOTA_EXCEEDED"],
+    [429, "WORKSPACE_RATE_LIMIT_EXCEEDED"],
+    [429, "RATE_LIMIT_EXCEEDED"],
+    [503, "AUTHENTICATION_UNAVAILABLE"],
+    [403, "AUTHENTICATION_FAILED"],
+  ].flatMap(([status, code]) =>
+    [undefined, "true", "false"].flatMap((header) =>
+      [undefined, true, false].map((retryable) => [status, code, header, retryable] as const),
+    ),
+  ))("keeps retryable and the message in agreement: %i %s, X-Should-Retry %s, body retryable %s", async (status, code, header, retryable) => {
+    vi.useFakeTimers();
+    const body = { code, message: "refused", status_code: status, ...(retryable === undefined ? {} : { retryable }) };
+    mockedCreate.mockResolvedValue(rejected(status, body, header === undefined ? {} : { "X-Should-Retry": header }));
+
+    const pending = SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(30_000);
+    const error = (await pending) as SandboxCreateError;
+    vi.useRealTimers();
+
+    const expected = header !== undefined ? header === "true" : retryable ?? ["WORKSPACE_RATE_LIMIT_EXCEEDED", "RATE_LIMIT_EXCEEDED", "AUTHENTICATION_UNAVAILABLE"].includes(code);
+    expect(error.retryable).toBe(expected);
+    expect(/not retryable|not retried|says not to retry/.test(error.message)).toBe(!expected);
+  });
+
+  it("treats a 403 the edge marks REQUEST_BLOCKED in its header as an edge block", async () => {
+    mockedCreate.mockResolvedValue(rejected(403, {}, { "X-Blaxel-Error-Code": "REQUEST_BLOCKED" }));
+
+    const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: "REQUEST_BLOCKED", status: 403, retryable: false });
+    expect((error as Error).message).toContain("(HTTP 403 REQUEST_BLOCKED: blocked at the edge before the API read the request");
+  });
+
+  it("treats a REQUEST_BLOCKED error_code as an edge block", async () => {
+    mockedCreate.mockResolvedValue(rejected(403, { code: 403, error_code: "REQUEST_BLOCKED", error: "Request blocked." }));
+
+    const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+    expect(error).toMatchObject({ code: "REQUEST_BLOCKED", status: 403, retryable: false });
+    expect((error as Error).message).toMatch(/^Request blocked\. \(HTTP 403 REQUEST_BLOCKED: /);
   });
 
   it("names the status when the body is not JSON", async () => {

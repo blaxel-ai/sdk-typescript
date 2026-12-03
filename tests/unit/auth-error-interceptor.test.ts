@@ -15,6 +15,7 @@ describe("authenticationErrorInterceptor", () => {
   it.each([
     ["a REQUEST_BLOCKED JSON body", JSON.stringify({ code: "REQUEST_BLOCKED", message: "Request blocked." }), {}],
     ["a nested REQUEST_BLOCKED envelope", JSON.stringify({ error: { code: "REQUEST_BLOCKED", message: "Request blocked." } }), {}],
+    ["a REQUEST_BLOCKED error_code", JSON.stringify({ code: 403, error_code: "REQUEST_BLOCKED", error: "Request blocked." }), {}],
     ["the edge's HTML block page", "<!DOCTYPE html><html><body>Request blocked.</body></html>", {}],
     ["the edge's plain-text block", "403 Request blocked", {}],
     ["the X-Blaxel-Error-Code header", "", { "X-Blaxel-Error-Code": "REQUEST_BLOCKED" }],

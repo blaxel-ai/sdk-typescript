@@ -1,6 +1,7 @@
 import type http2 from "http2";
 import { archiveSandbox, createSandbox, createSandboxSnapshot, deleteSandbox, deleteSandboxSnapshot, type Env, forkSandbox, getSandbox, getSandboxByExternalId, listSandboxes, listSandboxSnapshots, type ListSandboxesData, restoreSandboxSnapshot, type SandboxForkResponse, type SandboxLifecycle, type Sandbox as SandboxModel, type SandboxRestoreResponse, type SandboxSnapshot, unarchiveSandbox, updateSandbox } from "../client/index.js";
 import { logger } from "../common/logger.js";
+import { isEdgeBlock, requestIdFromHeaders, retryAfterSeconds, shouldRetrySignal } from "../common/error-signals.js";
 import { backoffDelayMs } from "../common/transient-retry.js";
 import { createPaginatedList } from "../common/pagination.js";
 import { settings } from "../common/settings.js";
@@ -159,7 +160,7 @@ export class SandboxCreationTimeoutError extends Error {
   }
 }
 
-const REQUEST_ID_HEADERS = ["x-cf-request-id", "x-amz-cf-id", "cf-ray"];
+const RESERVED_ERROR_KEYS = new Set(["message", "name", "stack", "body", "response", "toJSON", "constructor", "__proto__"]);
 
 /**
  * Thrown when the control plane rejects `SandboxInstance.create` (and
@@ -175,7 +176,7 @@ const REQUEST_ID_HEADERS = ["x-cf-request-id", "x-amz-cf-id", "cf-ray"];
  *   failure under) when sent, else the edge request ID header.
  * - `retryable`: the server's `X-Should-Retry` header, then the body's
  *   `retryable` (false for `QUOTA_EXCEEDED`, true for the rate limits).
- * - `retry_after`: seconds to wait, from the body or `Retry-After`.
+ * - `retry_after`: seconds to wait when retryable, from `Retry-After` or the body.
  * - `action`, `do_not`, `docs_url`, `dispatch_state` and
  *   `safe_to_retry_request` when the API sends them.
  */
@@ -221,7 +222,7 @@ export class SandboxCreateError extends Error {
     Object.defineProperty(this, "response", { value: response, enumerable: false });
     const own = this as unknown as Record<string, unknown>;
     for (const [key, value] of Object.entries(record)) {
-      if (key !== "message" && key !== "name" && key !== "stack") own[key] = value;
+      if (!RESERVED_ERROR_KEYS.has(key) && value !== undefined) own[key] = value;
     }
     const set = (key: string, value: unknown) => {
       if (value !== undefined) own[key] = value;
@@ -229,20 +230,9 @@ export class SandboxCreateError extends Error {
     set("code", registeredCode(record) ?? record.code);
     set("status", status);
     set("status_code", typeof record.status_code === "number" ? record.status_code : status);
-    const header = response?.headers?.get("x-should-retry")?.trim().toLowerCase();
-    set(
-      "retryable",
-      header === "true" || header === "false"
-        ? header === "true"
-        : typeof record.retryable === "boolean"
-          ? record.retryable
-          : undefined,
-    );
+    set("retryable", shouldRetrySignal(response?.headers, record));
     const bodyRequestId = typeof record.request_id === "string" && record.request_id ? record.request_id : undefined;
-    set(
-      "requestId",
-      bodyRequestId ?? REQUEST_ID_HEADERS.map((name) => response?.headers?.get(name) ?? undefined).find((value) => !!value),
-    );
+    set("requestId", bodyRequestId ?? requestIdFromHeaders(response?.headers));
   }
 
   /** The error body fields, as the plain object this error replaces serialized. */
@@ -294,6 +284,7 @@ const isSandboxNotFound = (e: unknown): boolean => {
 export const CREATE_AUTH_RETRIES = 2;
 const CREATE_AUTH_RETRY_BASE_DELAY_MS = 500;
 const CREATE_AUTH_RETRY_MAX_DELAY_MS = 2_000;
+const CREATE_RETRY_AFTER_MAX_MS = 10_000;
 
 // The registered code: a 403 WORKSPACE_ACCESS_DENIED may still carry code
 // UNAUTHORIZED, and must not be retried as a passing credential check failure.
@@ -302,36 +293,41 @@ const errorCode = (e: unknown): unknown =>
 
 const isTransientCreateAuthFailure = (response: Response | undefined, e: unknown): boolean =>
   (response?.status === 403 && errorCode(e) === "UNAUTHORIZED") ||
-  (response?.status === 503 && errorCode(e) === "AUTHENTICATION_UNAVAILABLE" && authUnavailableSignal(response, e).retryable);
+  (response?.status === 503 &&
+    errorCode(e) === "AUTHENTICATION_UNAVAILABLE" &&
+    retryDecision(response, e, "AUTHENTICATION_UNAVAILABLE").retryable === true);
 
 const QUOTAS_DOC_URL = "https://docs.blaxel.ai/Security/Quotas";
 
-// Seconds a Retry-After header asks to wait (delta-seconds or an HTTP date).
-function retryAfterSeconds(headers: Headers | undefined, now = Date.now()): number | undefined {
-  const value = headers?.get("retry-after")?.trim();
-  if (!value) return undefined;
-  if (/^\d+$/.test(value)) return Number(value);
-  const at = Date.parse(value);
-  return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - now) / 1000));
+const DEFAULT_RETRYABLE = new Map<string, boolean>([
+  ["QUOTA_EXCEEDED", false],
+  ["WORKSPACE_RATE_LIMIT_EXCEEDED", true],
+  ["RATE_LIMIT_EXCEEDED", true],
+  ["AUTHENTICATION_UNAVAILABLE", true],
+  ["AUTHENTICATION_FAILED", false],
+  ["REQUEST_BLOCKED", false],
+]);
+
+type RetryDecision = { retryable: boolean | undefined; wait: number | undefined };
+
+function retryDecision(response: Response | undefined, body: unknown, code: string | undefined): RetryDecision {
+  const retryable = shouldRetrySignal(response?.headers, body) ?? (code === undefined ? undefined : DEFAULT_RETRYABLE.get(code));
+  return { retryable, wait: retryable ? retryAfterSeconds(response?.headers, body) : undefined };
 }
 
-// A 503 AUTHENTICATION_UNAVAILABLE: the API could not check credentials for a
-// moment; not a credential or permission error. The server's signal wins: the
-// X-Should-Retry header, then the body's `retryable`; Retry-After (or the body's
-// `retry_after`) gives the wait. Without a signal it is retryable.
-function authUnavailableSignal(response: Response | undefined, e: unknown): { retryable: boolean; wait?: number } {
-  const body = (typeof e === "object" && e !== null ? e : {}) as { retryable?: unknown; retry_after?: unknown };
-  const header = response?.headers?.get("x-should-retry")?.trim().toLowerCase();
-  const retryable =
-    header === "true" || header === "false"
-      ? header === "true"
-      : typeof body.retryable === "boolean"
-        ? body.retryable
-        : true;
-  const wait =
-    retryAfterSeconds(response?.headers) ??
-    (typeof body.retry_after === "number" && body.retry_after >= 0 ? body.retry_after : undefined);
-  return { retryable, wait };
+const retryFields = ({ retryable, wait }: RetryDecision) => ({ retryable, retry_after: wait });
+
+function retryAdvice({ retryable, wait }: RetryDecision, notRetryable: string, fallback = "retry with backoff"): string {
+  if (!retryable) return notRetryable;
+  return wait === undefined ? fallback : `retry after ${wait} s`;
+}
+
+function serverMessage(body: Record<string, unknown>): string {
+  const nested = typeof body.error === "object" && body.error !== null ? (body.error as { message?: unknown }).message : body.error;
+  for (const value of [body.message, nested]) {
+    if (typeof value === "string" && value) return value;
+  }
+  return "";
 }
 
 // A 403 with no JSON error body: not a quota. The request was blocked or
@@ -398,86 +394,66 @@ function requestBlockedMessage(text: string, action: string): string {
   );
 }
 
-// The edge firewall's text or HTML "Request blocked." page, sent until it
-// answers with a REQUEST_BLOCKED JSON body.
-const isEdgeBlockPage = (e: unknown): e is string => typeof e === "string" && /request blocked/i.test(e);
-
 function createErrorBody(response: Response | undefined, e: unknown, sandboxName: string | undefined, attempts: number): unknown {
   const status = response?.status;
-  if (status === 403 && isEdgeBlockPage(e)) {
+  if (status === 403 && isEdgeBlock(e, response?.headers)) {
+    const blocked = typeof e === "object" && e !== null ? (e as Record<string, unknown>) : {};
     return {
-      code: "REQUEST_BLOCKED",
       status_code: 403,
-      retryable: false,
-      message: requestBlockedMessage("Request blocked", REQUEST_BLOCKED_DEFAULT_ACTION),
+      ...blocked,
+      code: "REQUEST_BLOCKED",
+      ...retryFields(retryDecision(response, blocked, "REQUEST_BLOCKED")),
+      message: requestBlockedMessage(
+        serverMessage(blocked) || "Request blocked",
+        serverField(blocked, "action") ?? REQUEST_BLOCKED_DEFAULT_ACTION,
+      ),
     };
   }
   if (status === 403 && isNonApiErrorBody(e)) {
     return { message: EDGE_BLOCKED_MESSAGE, status_code: 403 };
   }
   if (typeof e !== "object" || e === null) return e;
-  const body = e as { message?: unknown; code?: unknown; error_code?: unknown; retry_after?: unknown; action?: unknown; error?: unknown } & Record<string, unknown>;
+  const body = e as Record<string, unknown>;
   const code = registeredCode(body);
-  const message = typeof body.message === "string" ? body.message : "";
-  if (status === 403 && code === "REQUEST_BLOCKED") {
-    const nested = (typeof body.error === "object" && body.error !== null ? body.error : {}) as { message?: unknown; action?: unknown };
-    const action =
-      typeof nested.action === "string" && nested.action
-        ? nested.action
-        : typeof body.action === "string" && body.action
-          ? body.action
-          : REQUEST_BLOCKED_DEFAULT_ACTION;
-    const text = message || (typeof nested.message === "string" && nested.message) || "Request blocked";
-    return { ...body, retryable: false, message: requestBlockedMessage(text, action) };
-  }
+  const message = serverMessage(body);
+  const decision = retryDecision(response, body, code);
+  const retry = retryFields(decision);
   if ((status === 429 || status === 400) && code === "QUOTA_EXCEEDED") {
-    const advice =
+    const notRetryable =
       status === 400
         ? "not retryable as is; request a smaller volume or raise the quota"
         : "not retryable until usage drops, the request asks for less (such as a smaller volume), or the quota is raised";
     return {
       ...body,
-      retryable: false,
-      message: `${message || "Quota exceeded"} (HTTP ${status} QUOTA_EXCEEDED: ${advice}: ${QUOTAS_DOC_URL})`,
+      ...retry,
+      message: `${message || "Quota exceeded"} (HTTP ${status} QUOTA_EXCEEDED: ${retryAdvice(decision, notRetryable)}: ${QUOTAS_DOC_URL})`,
     };
   }
-  if (status === 429 && code !== undefined && code in RATE_LIMIT_REASONS) {
-    const wait =
-      typeof body.retry_after === "number" && body.retry_after >= 0
-        ? body.retry_after
-        : retryAfterSeconds(response?.headers);
+  if (status === 429 && code !== undefined && Object.hasOwn(RATE_LIMIT_REASONS, code)) {
     return {
       ...body,
-      retryable: true,
-      ...(wait !== undefined ? { retry_after: wait } : {}),
+      ...retry,
       message:
         `${message || "Rate limit exceeded"} (HTTP 429 ${code}: ${RATE_LIMIT_REASONS[code]}; ` +
-        `${wait !== undefined ? `retry after ${wait} s` : "retry with backoff"})`,
+        `${retryAdvice(decision, "the server says not to retry")})`,
     };
   }
   if (status === 503 && code === "AUTHENTICATION_UNAVAILABLE") {
-    const { retryable, wait } = authUnavailableSignal(response, e);
-    const advice = !retryable
-      ? "the server says not to retry"
-      : wait !== undefined
-        ? `retry after ${wait} s`
-        : "retry in a few seconds";
     return {
       ...body,
-      retryable,
-      ...(wait !== undefined ? { retry_after: wait } : {}),
+      ...retry,
       message:
         `${message || "Unable to verify credentials"} (HTTP 503 AUTHENTICATION_UNAVAILABLE: the API could not check ` +
-        `credentials for a moment; not a credential or permission error; ${advice})`,
+        `credentials for a moment; not a credential or permission error; ${retryAdvice(decision, "the server says not to retry", "retry in a few seconds")})`,
     };
   }
   if ((status === 401 || status === 403) && code === "AUTHENTICATION_FAILED") {
     return {
       ...body,
-      retryable: false,
+      ...retry,
       message:
         `${message || "This API key is not valid"} (HTTP ${status} AUTHENTICATION_FAILED: this API key is not valid; ` +
-        "not retried, the same key is refused every time). Check the API key the SDK sends (BL_API_KEY) for a typo or a " +
+        `${retryAdvice(decision, "not retried, the same key is refused every time")}). Check the API key the SDK sends (BL_API_KEY) for a typo or a ` +
         "missing part; if it was deleted, create a new one in the Blaxel Console.",
     };
   }
@@ -491,6 +467,7 @@ function createErrorBody(response: Response | undefined, e: unknown, sandboxName
     const current = workspace ? `; current workspace: '${workspace}'` : "";
     return {
       ...body,
+      ...retry,
       message:
         `${message || "Authorization failed"} (HTTP 403 ${code}, after ${attempts} attempts). ` +
         "The API answers this way both for a key it does not recognize and when its credential check fails for a moment. " +
@@ -502,10 +479,10 @@ function createErrorBody(response: Response | undefined, e: unknown, sandboxName
     const hint = invalidSandboxNameHint(sandboxName);
     if (hint) {
       const sentence = tagged && !/[.!?]$/.test(tagged) ? `${tagged}.` : tagged;
-      return { ...body, message: sentence ? sentence + hint : hint.trim() };
+      return { ...body, ...retry, message: sentence ? sentence + hint : hint.trim() };
     }
   }
-  return tagged === message ? e : { ...body, message: tagged };
+  return { ...body, ...retry, message: tagged };
 }
 
 // "<message> (HTTP <status> <CODE>: <next step>)", so the message alone names
@@ -985,7 +962,7 @@ export class SandboxInstance {
 
     const headers = timeout !== undefined ? { [CREATION_TIMEOUT_HEADER]: String(timeout) } : undefined;
     const [{ result: createResult, attempts }, h2Session] = await Promise.all([
-      SandboxInstance.sendCreate(sandbox, createIfNotExist, headers),
+      SandboxInstance.sendCreate(sandbox, createIfNotExist, headers, timeout),
       edgeDomain && !settings.disableH2 ? import("../common/h2pool.js").then(({ h2Pool }) => h2Pool.get(edgeDomain)).catch(() => null) : Promise.resolve(null),
     ]);
     let data = createResult.data;
@@ -997,7 +974,7 @@ export class SandboxInstance {
       if (createResult.response.status === 504 && name) {
         // The edge gave up on the connection but the creation is still running
         // server-side; wait for the record instead of failing (ENG-3662).
-        data = await SandboxInstance.waitAfterCreateGatewayTimeout(name, createResult.error);
+        data = await SandboxInstance.waitAfterCreateGatewayTimeout(name, createResult.response, createResult.error, attempts);
       } else {
         throw createError(createResult.response, createResult.error, name, attempts);
       }
@@ -1447,7 +1424,13 @@ export class SandboxInstance {
 
   // Send the creation, again after a transient authentication failure (up to
   // CREATE_AUTH_RETRIES more times, with a short backoff or the server's Retry-After).
-  private static async sendCreate(body: SandboxModel, createIfNotExist: boolean, headers: Record<string, string> | undefined) {
+  private static async sendCreate(
+    body: SandboxModel,
+    createIfNotExist: boolean,
+    headers: Record<string, string> | undefined,
+    timeout: number | undefined,
+  ) {
+    const deadline = timeout === undefined ? Infinity : Date.now() + timeout * 1000;
     for (let attempts = 1; ; attempts++) {
       const result = await createSandbox({
         body,
@@ -1461,14 +1444,17 @@ export class SandboxInstance {
       ) {
         return { result, attempts };
       }
-      logger.debug(`Sandbox creation hit a transient authentication failure (HTTP ${result.response?.status}), retrying`);
       // The server's Retry-After wins over the backoff.
       const serverWait =
-        result.response?.status === 503 ? authUnavailableSignal(result.response, result.error).wait : undefined;
-      const delayMs =
-        serverWait !== undefined
-          ? serverWait * 1000
-          : backoffDelayMs(attempts, CREATE_AUTH_RETRY_BASE_DELAY_MS, CREATE_AUTH_RETRY_MAX_DELAY_MS);
+        result.response?.status === 503 ? retryAfterSeconds(result.response.headers, result.error) : undefined;
+      const delayMs = Math.min(
+        serverWait === undefined
+          ? backoffDelayMs(attempts, CREATE_AUTH_RETRY_BASE_DELAY_MS, CREATE_AUTH_RETRY_MAX_DELAY_MS)
+          : Math.min(serverWait * 1000, CREATE_RETRY_AFTER_MAX_MS),
+        deadline - Date.now(),
+      );
+      if (delayMs <= 0) return { result, attempts };
+      logger.debug(`Sandbox creation hit a transient authentication failure (HTTP ${result.response?.status}), retrying`);
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
@@ -1489,7 +1475,12 @@ export class SandboxInstance {
   // Poll the record after a create was cut by the edge with a 504 while the
   // control plane is still deploying it. Resolves with the sandbox once it
   // reaches DEPLOYED; throws on FAILED or once the wait budget is spent.
-  private static async waitAfterCreateGatewayTimeout(name: string, createError: unknown): Promise<SandboxModel> {
+  private static async waitAfterCreateGatewayTimeout(
+    name: string,
+    response: Response,
+    error: unknown,
+    attempts: number,
+  ): Promise<SandboxModel> {
     logger.debug(`Sandbox ${name} creation timed out at the edge (504); polling the record while it finishes deploying`);
     const deadline = Date.now() + CREATE_GATEWAY_TIMEOUT_MAX_WAIT_MS;
     let attempt = 0;
@@ -1505,14 +1496,23 @@ export class SandboxInstance {
       } catch (e) {
         // The record can lag behind the accepted create; keep waiting on 404.
         if (isSandboxNotFound(e)) continue;
-        throw e;
+        throw createError(undefined, e, name, attempts);
       }
       if (current.status === "DEPLOYED") return current;
       if (current.status === "FAILED") {
-        throw new Error(`Sandbox ${name} failed to deploy after the create timed out at the edge (504).`);
+        throw new SandboxCreateError(
+          {
+            code: "DEPLOYMENT_FAILED",
+            status_code: 500,
+            sandbox_name: name,
+            message: `Sandbox ${name} failed to deploy after the create timed out at the edge (504).`,
+          },
+          undefined,
+          current,
+        );
       }
     }
-    throw createError;
+    throw createError(response, error, name, attempts);
   }
 
   /* eslint-disable */

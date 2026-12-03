@@ -67,27 +67,32 @@ describe("SandboxInstance.create 504 gateway-timeout handling (ENG-3662)", () =>
     await expect(pending).resolves.toBeInstanceOf(SandboxInstance);
   });
 
-  it("throws the original edge error when the sandbox never lands within the wait budget", async () => {
+  it("throws the 504 as a SandboxCreateError when the sandbox never lands within the wait budget", async () => {
     mockedCreate.mockResolvedValueOnce(edge504());
     mockedGet.mockResolvedValue(record("DEPLOYING"));
 
-    const pending = SandboxInstance.create({ name: "slow" });
-    const expectation = expect(pending).rejects.toBe(EDGE_504_BODY);
+    const pending = SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e);
     // Capped backoff needs the last 5s tick past the 120s deadline to land.
     await vi.advanceTimersByTimeAsync(130_000);
+    const error = await pending;
 
-    await expectation;
+    expect(error).toBeInstanceOf(SandboxCreateError);
+    expect(error).toMatchObject({ status: 504 });
+    expect((error as SandboxCreateError).body).toBe(EDGE_504_BODY);
+    expect((error as Error).message).toBe("Sandbox creation failed (HTTP 504, non-JSON body in err.body)");
   });
 
   it("throws when the sandbox lands FAILED after the create 504", async () => {
     mockedCreate.mockResolvedValueOnce(edge504());
     mockedGet.mockResolvedValueOnce(record("FAILED"));
 
-    const pending = SandboxInstance.create({ name: "slow" });
-    const expectation = expect(pending).rejects.toThrow(/failed to deploy/);
+    const pending = SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(1_000);
+    const error = await pending;
 
-    await expectation;
+    expect(error).toBeInstanceOf(SandboxCreateError);
+    expect(error).toMatchObject({ code: "DEPLOYMENT_FAILED", status: 500, status_code: 500, sandbox_name: "slow" });
+    expect((error as Error).message).toBe("Sandbox slow failed to deploy after the create timed out at the edge (504).");
   });
 
   it("rethrows non-504 create errors without polling", async () => {

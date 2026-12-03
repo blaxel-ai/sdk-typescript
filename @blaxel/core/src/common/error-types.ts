@@ -1,4 +1,5 @@
 import { ResponseError } from "../sandbox/action.js";
+import { REQUEST_ID_HEADERS } from "./error-signals.js";
 import { SandboxCreateError, SandboxCreationTimeoutError } from "../sandbox/sandbox.js";
 
 /**
@@ -391,7 +392,7 @@ export function getBlaxelErrorRequestId(err: unknown): string | undefined {
     const id = readProperty(candidate, "request_id");
     if (typeof id === "string" && id.length > 0) return id;
   }
-  for (const name of ["x-cf-request-id", "x-amz-cf-id", "cf-ray"]) {
+  for (const name of REQUEST_ID_HEADERS) {
     const value = readHeader(err, name);
     if (value !== undefined) return value;
   }
