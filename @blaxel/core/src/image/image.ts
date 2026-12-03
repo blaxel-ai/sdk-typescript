@@ -41,11 +41,6 @@ export interface ImageBuildContext {
 export interface ImageBuildOptions {
   name: string;
   memory?: number;
-  /**
-   * Milliseconds to wait for the build to deploy (default 15 minutes). The
-   * build status is read every few seconds at first, then less often (with
-   * jitter, up to every 30 seconds) as the build runs.
-   */
   timeout?: number;
   onStatusChange?: (status: string) => void;
   sandboxVersion?: string;

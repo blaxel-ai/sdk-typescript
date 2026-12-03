@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SandboxInstance } from "./sandbox.js";
 import type { Sandbox } from "../client/index.js";
 
-// waitForArchiveStatus is private: reach it without a network call, the way archive() does.
 const { waitForArchiveStatus } = SandboxInstance as unknown as {
   waitForArchiveStatus: (
     name: string,
