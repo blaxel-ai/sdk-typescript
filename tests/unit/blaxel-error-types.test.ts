@@ -304,12 +304,10 @@ describe("safe inspection of unknown values", () => {
 
 describe("FEATURE_NOT_ENABLED", () => {
   const message = "Sandbox snapshot/fork feature is not enabled for this workspace";
-  // A generic /v0 endpoint: the HTTP status stays in `code`.
   const v0 = {
     error: message, code: 403, error_code: "FEATURE_NOT_ENABLED", feature: "fork",
     message, retryable: false, status: 403, origin: "platform",
   };
-  // The sandbox fork endpoint: the registered code is in `code`.
   const fork = { code: "FEATURE_NOT_ENABLED", feature: "fork", message, status_code: 403 };
 
   it("reads the generic /v0 body the client throws, leaving the code reader as it was", async () => {
@@ -343,12 +341,9 @@ describe("FEATURE_NOT_ENABLED", () => {
   });
 
   it.each([
-    // A role or credential 403.
     { error: "user has no role in workspace", code: 403, error_code: "WORKSPACE_ACCESS_DENIED" },
     { code: "UNAUTHORIZED", message: "denied", status_code: 403 },
-    // The body before the code existed: the message alone is not matched.
     { code: 403, error: message },
-    // A feature field on another code does not name a disabled feature.
     { code: "FORK_FAILED", message: "boom", status_code: 500, feature: "fork" },
     new Error(message), message, undefined, null, {},
   ])("is false for %s", (err) => {
