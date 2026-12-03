@@ -17,7 +17,7 @@ const RETRY_AFTER_KEYS = ["retry_after", "retryAfter", "retry_after_seconds"];
 
 function bodySources(body: unknown): Record<string, unknown>[] {
   const record = asRecord(body);
-  return [record, asRecord(record.error), asRecord(record.details)];
+  return [asRecord(record.error), record, asRecord(record.details)];
 }
 
 export function shouldRetrySignal(headers: HeaderSource, body: unknown): boolean | undefined {

@@ -368,11 +368,9 @@ function registeredCode(body: Record<string, unknown>): string | undefined {
   const sources = [body, body.error, body.details].map((source) =>
     typeof source === "object" && source !== null ? (source as Record<string, unknown>) : {},
   );
-  for (const key of ["error_code", "code"]) {
-    const found = sources.map((source) => source[key]).find((value) => typeof value === "string" && value);
-    if (typeof found === "string") return found;
-  }
-  return undefined;
+  const registered = sources.map((source) => source.error_code).find((value) => typeof value === "string" && value);
+  const code = sources.slice(0, 2).map((source) => source.code).find((value) => typeof value === "string" && value);
+  return typeof registered === "string" ? registered : typeof code === "string" ? code : undefined;
 }
 
 // A string field of the API's error: in the `error` envelope, else at the top level.
