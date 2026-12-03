@@ -289,7 +289,7 @@ const CREATE_RETRY_AFTER_MAX_MS = 10_000;
 // The registered code: a 403 WORKSPACE_ACCESS_DENIED may still carry code
 // UNAUTHORIZED, and must not be retried as a passing credential check failure.
 const errorCode = (e: unknown): unknown =>
-  typeof e === "object" && e !== null ? registeredCode(e) : undefined;
+  typeof e === "object" && e !== null ? registeredCode(e as Record<string, unknown>) : undefined;
 
 const isTransientCreateAuthFailure = (response: Response | undefined, e: unknown): boolean =>
   (response?.status === 403 && errorCode(e) === "UNAUTHORIZED") ||
@@ -364,9 +364,15 @@ const REQUEST_BLOCKED_DEFAULT_ACTION =
 
 // The registered string code: `error_code` (sent next to `code`, which holds the
 // HTTP status on most /v0 bodies), else a string `code`.
-function registeredCode(body: { code?: unknown; error_code?: unknown }): string | undefined {
-  if (typeof body.error_code === "string" && body.error_code) return body.error_code;
-  return typeof body.code === "string" && body.code ? body.code : undefined;
+function registeredCode(body: Record<string, unknown>): string | undefined {
+  const sources = [body, body.error, body.details].map((source) =>
+    typeof source === "object" && source !== null ? (source as Record<string, unknown>) : {},
+  );
+  for (const key of ["error_code", "code"]) {
+    const found = sources.map((source) => source[key]).find((value) => typeof value === "string" && value);
+    if (typeof found === "string") return found;
+  }
+  return undefined;
 }
 
 // A string field of the API's error: in the `error` envelope, else at the top level.

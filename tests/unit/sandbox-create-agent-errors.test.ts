@@ -196,6 +196,31 @@ describe("SandboxInstance.create on a transient authentication failure", () => {
     expect(error).toMatchObject({ retryable: true, retry_after: 0 });
   });
 
+  it.each([
+    ["the error envelope", { error: { code: "AUTHENTICATION_UNAVAILABLE", message: "Unable to verify credentials" } }],
+    ["v1 details", { code: 503, message: "Unable to verify credentials", details: { error_code: "AUTHENTICATION_UNAVAILABLE" } }],
+  ])("retries a 503 AUTHENTICATION_UNAVAILABLE named in %s", async (_, body) => {
+    mockedCreate.mockResolvedValue(failed(503, body));
+
+    const pending = SandboxInstance.create({ name: "agent-errors" }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(5_000);
+    const error = await pending;
+
+    expect(mockedCreate).toHaveBeenCalledTimes(CREATE_AUTH_RETRIES + 1);
+    expect(error).toMatchObject({ code: "AUTHENTICATION_UNAVAILABLE", retryable: true });
+  });
+
+  it("does not retry a v1 WORKSPACE_ACCESS_DENIED sent with the generic code UNAUTHORIZED", async () => {
+    mockedCreate.mockResolvedValue(
+      failed(403, { code: "UNAUTHORIZED", message: "No access to this workspace", details: { error_code: "WORKSPACE_ACCESS_DENIED" } }),
+    );
+
+    const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+    expect(mockedCreate).toHaveBeenCalledTimes(1);
+    expect(error).toMatchObject({ code: "WORKSPACE_ACCESS_DENIED", status: 403 });
+  });
+
   it("does not wait between create attempts past the create timeout", async () => {
     mockedCreate.mockResolvedValue(
       ({
@@ -495,9 +520,15 @@ describe("SandboxInstance.create on a limit or an edge block", () => {
     const first = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
     const second = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
 
-    expect(first).toMatchObject({ retryable: false });
+    expect(first).toMatchObject({ code: "WORKSPACE_RATE_LIMIT_EXCEEDED", retryable: false });
     expect(first).not.toHaveProperty("retry_after");
-    expect(second).toMatchObject({ retryable: true, retry_after: 6 });
+    expect((first as Error).message).toBe(
+      "Too many sandbox creations (HTTP 429 WORKSPACE_RATE_LIMIT_EXCEEDED: too many creations in flight in this workspace; the server says not to retry)",
+    );
+    expect(second).toMatchObject({ code: "QUOTA_EXCEEDED", retryable: true, retry_after: 6 });
+    expect((second as Error).message).toBe(
+      "Sandbox quota exceeded (HTTP 429 QUOTA_EXCEEDED: retry after 6 s: https://docs.blaxel.ai/Security/Quotas)",
+    );
   });
 
   it("prefers the Retry-After header over the body's retry_after", async () => {
@@ -662,7 +693,8 @@ describe("SandboxInstance.create throws a SandboxCreateError", () => {
 
     const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
 
-    expect((error as Error).message).toBe("Sandbox name is taken (HTTP 409)");
+    expect(error).toMatchObject({ code: "CONFLICT", status: 409 });
+    expect((error as Error).message).toBe("Sandbox name is taken (HTTP 409 CONFLICT)");
   });
 
   it("says a quota error can be retried when the server says so", async () => {
