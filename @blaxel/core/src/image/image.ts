@@ -4,6 +4,7 @@ import { DockerfileParser, Dockerfile } from "dockerfile-ast";
 import { Metadata, MetadataLabels, SandboxRuntime, Sandbox, SandboxSpec } from "../client/types.gen.js";
 import { crypto, fs, os, path } from "../common/node.js";
 import { settings } from "../common/settings.js";
+import { backoffDelayMs, POLL_MAX_INTERVAL_MS } from "../common/transient-retry.js";
 import archiver from "archiver";
 
 function ensureNodeEnvironment(): void {
@@ -1021,7 +1022,8 @@ export class ImageInstance {
     const terminalStates = new Set(["DEPLOYED", "FAILED", "TERMINATED"]);
     let buildStarted = false;
 
-    while (Date.now() - startTime < timeout) {
+    let attempt = 0;
+    for (;;) {
       const status = await this._getSandboxStatus(name);
 
       if (status && status !== lastStatus) {
@@ -1050,7 +1052,14 @@ export class ImageInstance {
         }
       }
 
-      await sleep(pollInterval);
+      const remaining = timeout - (Date.now() - startTime);
+      if (remaining <= 0) {
+        break;
+      }
+      const delay = buildStarted
+        ? backoffDelayMs(++attempt, pollInterval, Math.max(pollInterval, POLL_MAX_INTERVAL_MS))
+        : pollInterval;
+      await sleep(Math.min(delay, remaining));
     }
 
     throw new Error(`Deployment timed out after ${timeout / 1000} seconds`);
