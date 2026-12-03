@@ -1,7 +1,7 @@
 import type http2 from "http2";
 import { archiveSandbox, createSandbox, createSandboxSnapshot, deleteSandbox, deleteSandboxSnapshot, type Env, forkSandbox, getSandbox, getSandboxByExternalId, listSandboxes, listSandboxSnapshots, type ListSandboxesData, restoreSandboxSnapshot, type SandboxForkResponse, type SandboxLifecycle, type Sandbox as SandboxModel, type SandboxRestoreResponse, type SandboxSnapshot, unarchiveSandbox, updateSandbox } from "../client/index.js";
 import { logger } from "../common/logger.js";
-import { isEdgeBlock, requestIdFromHeaders, retryAfterSeconds, shouldRetrySignal } from "../common/error-signals.js";
+import { isEdgeBlock, registeredCode, requestIdFromHeaders, retryAfterSeconds, shouldRetrySignal } from "../common/error-signals.js";
 import { backoffDelayMs } from "../common/transient-retry.js";
 import { createPaginatedList } from "../common/pagination.js";
 import { settings } from "../common/settings.js";
@@ -289,7 +289,7 @@ const CREATE_RETRY_AFTER_MAX_MS = 10_000;
 // The registered code: a 403 WORKSPACE_ACCESS_DENIED may still carry code
 // UNAUTHORIZED, and must not be retried as a passing credential check failure.
 const errorCode = (e: unknown): unknown =>
-  typeof e === "object" && e !== null ? registeredCode(e as Record<string, unknown>) : undefined;
+  typeof e === "object" && e !== null ? registeredCode(e) : undefined;
 
 const isTransientCreateAuthFailure = (response: Response | undefined, e: unknown): boolean =>
   (response?.status === 403 && errorCode(e) === "UNAUTHORIZED") ||
@@ -361,17 +361,6 @@ const RATE_LIMIT_REASONS: Record<string, string> = {
 // read it. Not a quota and not a credential problem; not retried.
 const REQUEST_BLOCKED_DEFAULT_ACTION =
   "send a User-Agent header and slow down; do not rotate the API key, it was never checked";
-
-// The registered string code: `error_code` (sent next to `code`, which holds the
-// HTTP status on most /v0 bodies), else a string `code`.
-function registeredCode(body: Record<string, unknown>): string | undefined {
-  const sources = [body, body.error, body.details].map((source) =>
-    typeof source === "object" && source !== null ? (source as Record<string, unknown>) : {},
-  );
-  const registered = sources.map((source) => source.error_code).find((value) => typeof value === "string" && value);
-  const code = sources.slice(0, 2).map((source) => source.code).find((value) => typeof value === "string" && value);
-  return typeof registered === "string" ? registered : typeof code === "string" ? code : undefined;
-}
 
 // A string field of the API's error: in the `error` envelope, else at the top level.
 function serverField(body: { error?: unknown } & Record<string, unknown>, key: string): string | undefined {

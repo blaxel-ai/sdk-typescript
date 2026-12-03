@@ -1,5 +1,5 @@
 import { listImages, listImageTags, type ListImagesData, type ListImageTagsData } from "../client/index.js";
-import { retryAfterSeconds, shouldRetrySignal } from "../common/error-signals.js";
+import { registeredCode, retryAfterSeconds, shouldRetrySignal } from "../common/error-signals.js";
 import { createPaginatedList } from "../common/pagination.js";
 import { DockerfileParser, Dockerfile } from "dockerfile-ast";
 import { Metadata, MetadataLabels, SandboxRuntime, Sandbox, SandboxSpec } from "../client/types.gen.js";
@@ -105,11 +105,13 @@ function parseErrorBody(text: string): Record<string, unknown> {
 export function buildLimitHint(status: number, text: string, headers?: Headers): string {
   if (status !== 429) return "";
   const body = parseErrorBody(text);
-  const { code, error, message } = body;
+  const code = registeredCode(body) ?? (headers?.get("x-blaxel-error-code")?.trim() || undefined);
+  const { error, message } = body;
   const said = typeof error === "string" ? error : typeof message === "string" ? message : "";
-  const backlog = code === "BUILD_QUEUE_FULL" || (code === 429 && said.includes(BUILD_BACKLOG_TEXT));
-  const quota = code === "QUOTA_EXCEEDED" || (code === 429 && !backlog && said.includes("/account/plan-quotas"));
-  const limited = backlog || (typeof code === "string" && RETRYABLE_LIMIT_CODES.includes(code));
+  const legacy = code === undefined && body.code === 429;
+  const backlog = code === "BUILD_QUEUE_FULL" || (legacy && said.includes(BUILD_BACKLOG_TEXT));
+  const quota = code === "QUOTA_EXCEEDED" || (legacy && !backlog && said.includes("/account/plan-quotas"));
+  const limited = backlog || (code !== undefined && RETRYABLE_LIMIT_CODES.includes(code));
   const retryable = shouldRetrySignal(headers, body) ?? (quota ? false : limited ? true : undefined);
   if (retryable === false) {
     return quota

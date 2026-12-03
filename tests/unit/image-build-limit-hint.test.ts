@@ -35,6 +35,21 @@ describe("image build limit hint", () => {
     );
   });
 
+  it("reads the registered code from error_code, the error envelope and the header", () => {
+    const quota = JSON.stringify({ error: "Image storage quota reached", code: 429, error_code: "QUOTA_EXCEEDED", retryable: false });
+    expect(buildLimitHint(429, quota, new Headers({ "X-Should-Retry": "false" }))).toBe(notRetryable);
+    const queue = JSON.stringify({
+      error: "Build queue full, see https://app.blaxel.ai/account/plan-quotas?id=acc", code: 429, error_code: "BUILD_QUEUE_FULL",
+    });
+    expect(buildLimitHint(429, queue)).toBe(" (the account's build queue is full: retry with backoff, once some builds finish)");
+    const enveloped = JSON.stringify({ error: { error_code: "QUOTA_EXCEEDED", message: "Image storage quota reached" }, code: 429 });
+    expect(buildLimitHint(429, enveloped)).toBe(notRetryable);
+    const headerOnly = JSON.stringify({ error: "busy", code: 429 });
+    expect(buildLimitHint(429, headerOnly, new Headers({ "X-Blaxel-Error-Code": "BUILD_QUEUE_FULL", "Retry-After": "5" }))).toBe(
+      " (the account's build queue is full: retry after 5 s, once some builds finish)"
+    );
+  });
+
   it("follows the server's retry signal over the plan quotas link", () => {
     const linked = JSON.stringify({ error: "over quota, see https://app.blaxel.ai/account/plan-quotas?id=acc", code: 429 });
     expect(buildLimitHint(429, linked, new Headers({ "x-should-retry": "true" }))).toBe(" (rate limited: retry with backoff)");
