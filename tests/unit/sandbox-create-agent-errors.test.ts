@@ -659,18 +659,22 @@ describe("SandboxInstance.create throws a SandboxCreateError", () => {
     );
   });
 
-  it.each([
-    [429, "QUOTA_EXCEEDED"],
-    [400, "QUOTA_EXCEEDED"],
-    [429, "WORKSPACE_RATE_LIMIT_EXCEEDED"],
-    [429, "RATE_LIMIT_EXCEEDED"],
-    [503, "AUTHENTICATION_UNAVAILABLE"],
-    [403, "AUTHENTICATION_FAILED"],
-  ].flatMap(([status, code]) =>
-    [undefined, "true", "false"].flatMap((header) =>
-      [undefined, true, false].map((retryable) => [status, code, header, retryable] as const),
+  it.each(
+    (
+      [
+        [429, "QUOTA_EXCEEDED"],
+        [400, "QUOTA_EXCEEDED"],
+        [429, "WORKSPACE_RATE_LIMIT_EXCEEDED"],
+        [429, "RATE_LIMIT_EXCEEDED"],
+        [503, "AUTHENTICATION_UNAVAILABLE"],
+        [403, "AUTHENTICATION_FAILED"],
+      ] as const
+    ).flatMap(([status, code]) =>
+      ([undefined, "true", "false"] as const).flatMap((header) =>
+        ([undefined, true, false] as const).map((retryable) => [status, code, header, retryable] as const),
+      ),
     ),
-  ))("keeps retryable and the message in agreement: %i %s, X-Should-Retry %s, body retryable %s", async (status, code, header, retryable) => {
+  )("keeps retryable and the message in agreement: %i %s, X-Should-Retry %s, body retryable %s", async (status, code, header, retryable) => {
     vi.useFakeTimers();
     const body = { code, message: "refused", status_code: status, ...(retryable === undefined ? {} : { retryable }) };
     mockedCreate.mockResolvedValue(rejected(status, body, header === undefined ? {} : { "X-Should-Retry": header }));
