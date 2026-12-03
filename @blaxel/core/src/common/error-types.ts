@@ -115,11 +115,14 @@ export type BlaxelSandboxCreationErrorCode =
   | "INTERNAL_ERROR"
   | "UNKNOWN_ERROR";
 
+export type BlaxelControlPlaneErrorCode = "FEATURE_NOT_ENABLED";
+
 /** Known backend codes, including the reserved POLICY_VIOLATION code. */
 export type BlaxelErrorCode =
   | BlaxelGatewayErrorCode
   | BlaxelAuthErrorCode
-  | BlaxelSandboxCreationErrorCode;
+  | BlaxelSandboxCreationErrorCode
+  | BlaxelControlPlaneErrorCode;
 
 /** Known/new string codes, or the numeric HTTP code of a generic control-plane body. */
 export type BlaxelErrorCodeValue = BlaxelErrorCode | (string & Record<never, never>) | number;
@@ -306,6 +309,31 @@ export function getBlaxelErrorMessage(err: unknown): string | undefined {
     if (typeof message === "string" && message.length > 0) return message;
   }
   return undefined;
+}
+
+const readString = (value: unknown, key: string): string | undefined => {
+  const field = readProperty(value, key);
+  return typeof field === "string" && field.length > 0 ? field : undefined;
+};
+
+const namesFeatureNotEnabled = (body: unknown): boolean =>
+  readString(body, "code") === "FEATURE_NOT_ENABLED" ||
+  readString(body, "error_code") === "FEATURE_NOT_ENABLED";
+
+export function getBlaxelErrorFeature(err: unknown): string | undefined {
+  const byHeader = readHeader(err, "x-blaxel-error-code") === "FEATURE_NOT_ENABLED";
+  for (const candidate of errorCandidates(err)) {
+    if (!byHeader && !namesFeatureNotEnabled(candidate)) continue;
+    const feature = readString(candidate, "feature");
+    if (feature !== undefined) return feature;
+  }
+  return undefined;
+}
+
+export function isFeatureNotEnabledError(err: unknown, feature?: string): boolean {
+  const named = errorCandidates(err).some(namesFeatureNotEnabled) ||
+    readHeader(err, "x-blaxel-error-code") === "FEATURE_NOT_ENABLED";
+  return named && (feature === undefined || getBlaxelErrorFeature(err) === feature);
 }
 
 /**
