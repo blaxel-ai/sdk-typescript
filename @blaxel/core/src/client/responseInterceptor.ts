@@ -1,3 +1,5 @@
+import { isEdgeBlockResponse } from "../common/error-signals.js";
+
 /**
  * Response interceptor that enhances authentication error messages (401/403)
  * with a link to the authentication documentation.
@@ -18,13 +20,17 @@ export const authenticationErrorInterceptor: ResponseInterceptor = async (
   if (response.status !== 401 && response.status !== 403) {
     return response;
   }
-
   // Clone the response so we can modify it
   const clonedResponse = response.clone();
 
   try {
     // Read the original response body
     const bodyText = await clonedResponse.text();
+    // An edge firewall block is not an authentication error: the key was never
+    // checked, so don't point at the authentication docs.
+    if (isEdgeBlockResponse(bodyText, response.headers)) {
+      return response;
+    }
 
     // Try to parse as JSON
     let enhancedBody: string;

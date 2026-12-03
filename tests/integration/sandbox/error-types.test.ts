@@ -5,6 +5,7 @@ import {
   getBlaxelErrorStatus,
   isBlaxelError,
   ResponseError,
+  SandboxCreateError,
   SandboxInstance,
 } from "@blaxel/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -44,17 +45,18 @@ describe("API error types over current thrown values", () => {
     expect(structuredClone(err)).toEqual(err);
   }, 15_000);
 
-  it("reads the string code and status_code of a raw sandbox-create error", async () => {
+  it("throws a sandbox-create error as a SandboxCreateError with its code, status and request ID", async () => {
     const err: unknown = await SandboxInstance.create({
       name, image: defaultImage, region: defaultRegion, labels: defaultLabels,
     }).catch((err: unknown) => err);
-    expect(err).not.toBeInstanceOf(Error);
-    expect(err).toMatchObject({ code: "SANDBOX_ALREADY_EXISTS", status_code: 409 });
+    expect(err).toBeInstanceOf(SandboxCreateError);
+    expect(err).toMatchObject({ code: "SANDBOX_ALREADY_EXISTS", status: 409, status_code: 409 });
+    expect((err as Error).message).toContain("(HTTP 409 SANDBOX_ALREADY_EXISTS");
     expect(isBlaxelError(err)).toBe(true);
     expect(getBlaxelErrorCode(err)).toBe("SANDBOX_ALREADY_EXISTS");
     expect(getBlaxelErrorStatus(err)).toBe(409);
     expect(getBlaxelErrorMessage(err)).toEqual(expect.any(String));
-    expect(getBlaxelErrorRequestId(err)).toBeUndefined();
+    expect(getBlaxelErrorRequestId(err)).toBe((err as SandboxCreateError).requestId);
   }, 15_000);
 
   it("reads an existing sandbox ResponseError and its retained response headers", async () => {
