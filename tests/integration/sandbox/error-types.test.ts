@@ -75,7 +75,8 @@ describe("API error types over current thrown values", () => {
     if (await workspaceFeatureEnabled("fork")) ctx.skip("the workspace has the fork feature");
     const err: unknown = await sandbox.snapshots.create().catch((err: unknown) => err);
     expect(getBlaxelErrorStatus(err)).toBe(403);
-    if (getBlaxelErrorCode(err) !== "FEATURE_NOT_ENABLED") ctx.skip("the API does not send FEATURE_NOT_ENABLED yet");
+    const body = (typeof err === "object" && err !== null ? err : {}) as { code?: unknown; error_code?: unknown };
+    if (body.code !== "FEATURE_NOT_ENABLED" && body.error_code !== "FEATURE_NOT_ENABLED") ctx.skip("the API does not send FEATURE_NOT_ENABLED yet");
     expect(isFeatureNotEnabledError(err, "fork")).toBe(true);
   }, 15_000);
 
