@@ -1444,6 +1444,8 @@ export class SandboxInstance {
       ) {
         return { result, attempts };
       }
+      const timeLeft = deadline - Date.now();
+      if (timeLeft <= 0) return { result, attempts };
       // The server's Retry-After wins over the backoff.
       const serverWait =
         result.response?.status === 503 ? retryAfterSeconds(result.response.headers, result.error) : undefined;
@@ -1451,9 +1453,8 @@ export class SandboxInstance {
         serverWait === undefined
           ? backoffDelayMs(attempts, CREATE_AUTH_RETRY_BASE_DELAY_MS, CREATE_AUTH_RETRY_MAX_DELAY_MS)
           : Math.min(serverWait * 1000, CREATE_RETRY_AFTER_MAX_MS),
-        deadline - Date.now(),
+        timeLeft,
       );
-      if (delayMs <= 0) return { result, attempts };
       logger.debug(`Sandbox creation hit a transient authentication failure (HTTP ${result.response?.status}), retrying`);
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
@@ -1496,6 +1497,7 @@ export class SandboxInstance {
       } catch (e) {
         // The record can lag behind the accepted create; keep waiting on 404.
         if (isSandboxNotFound(e)) continue;
+        if (e instanceof Error) throw e;
         throw createError(undefined, e, name, attempts);
       }
       if (current.status === "DEPLOYED") return current;

@@ -179,6 +179,23 @@ describe("SandboxInstance.create on a transient authentication failure", () => {
     expect(error).toMatchObject({ retryable: true, retry_after: 3600 });
   });
 
+  it("retries at once on Retry-After: 0", async () => {
+    mockedCreate.mockResolvedValue(
+      ({
+        error: { code: "AUTHENTICATION_UNAVAILABLE", message: "Unable to verify credentials, please retry" },
+        response: new Response(null, { status: 503, headers: { "Retry-After": "0" } }),
+        request: {},
+      }) as never,
+    );
+
+    const pending = SandboxInstance.create({ name: "agent-errors" }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(1);
+    const error = await pending;
+
+    expect(mockedCreate).toHaveBeenCalledTimes(CREATE_AUTH_RETRIES + 1);
+    expect(error).toMatchObject({ retryable: true, retry_after: 0 });
+  });
+
   it("does not wait between create attempts past the create timeout", async () => {
     mockedCreate.mockResolvedValue(
       ({
@@ -467,6 +484,20 @@ describe("SandboxInstance.create on a limit or an edge block", () => {
       "Request blocked. (HTTP 403 REQUEST_BLOCKED: blocked at the edge before the API read the request; " +
         "not a quota and not an API key problem; Send a User-Agent header and slow down.)",
     );
+  });
+
+  it("reads retryable and the wait from the error envelope", async () => {
+    const body = { error: { code: "WORKSPACE_RATE_LIMIT_EXCEEDED", message: "Too many sandbox creations", retryable: false, retry_after: 4 } };
+    mockedCreate.mockResolvedValueOnce(rejected(429, body));
+    const quota = { error: { code: "QUOTA_EXCEEDED", message: "Sandbox quota exceeded", retryable: true, retry_after: "6" } };
+    mockedCreate.mockResolvedValueOnce(rejected(429, quota));
+
+    const first = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+    const second = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+    expect(first).toMatchObject({ retryable: false });
+    expect(first).not.toHaveProperty("retry_after");
+    expect(second).toMatchObject({ retryable: true, retry_after: 6 });
   });
 
   it("prefers the Retry-After header over the body's retry_after", async () => {

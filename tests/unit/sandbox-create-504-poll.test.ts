@@ -95,6 +95,31 @@ describe("SandboxInstance.create 504 gateway-timeout handling (ENG-3662)", () =>
     expect((error as Error).message).toBe("Sandbox slow failed to deploy after the create timed out at the edge (504).");
   });
 
+  it("rethrows a transport failure while polling as it is", async () => {
+    mockedCreate.mockResolvedValueOnce(edge504());
+    const reset = Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+    mockedGet.mockRejectedValueOnce(reset);
+
+    const pending = SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(await pending).toBe(reset);
+  });
+
+  it("throws an API error from the status read as a SandboxCreateError", async () => {
+    mockedCreate.mockResolvedValueOnce(edge504());
+    const refused = { code: 500, message: "boom", status_code: 500 };
+    mockedGet.mockRejectedValueOnce(refused);
+
+    const pending = SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const error = await pending;
+
+    expect(error).toBeInstanceOf(SandboxCreateError);
+    expect(error).toMatchObject({ status: 500, message: "boom" });
+    expect((error as SandboxCreateError).body).toBe(refused);
+  });
+
   it("rethrows non-504 create errors without polling", async () => {
     const conflict = { code: 409, message: "already exists" };
     mockedCreate.mockResolvedValueOnce(

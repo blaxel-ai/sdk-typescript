@@ -13,20 +13,40 @@ export function requestIdFromHeaders(headers: HeaderSource): string | undefined 
   return undefined;
 }
 
+const RETRY_AFTER_KEYS = ["retry_after", "retryAfter", "retry_after_seconds"];
+
+function bodySources(body: unknown): Record<string, unknown>[] {
+  const record = asRecord(body);
+  return [record, asRecord(record.error), asRecord(record.details)];
+}
+
 export function shouldRetrySignal(headers: HeaderSource, body: unknown): boolean | undefined {
   const header = headers?.get("x-should-retry")?.trim().toLowerCase();
   if (header === "true" || header === "false") return header === "true";
-  const retryable = asRecord(body).retryable;
-  return typeof retryable === "boolean" ? retryable : undefined;
+  return bodySources(body)
+    .map((source) => source.retryable)
+    .find((value): value is boolean => typeof value === "boolean");
+}
+
+function waitSeconds(value: unknown, now: number): number | undefined {
+  if (typeof value === "number") return Number.isInteger(value) && value >= 0 ? value : undefined;
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  if (/^\d+$/.test(text)) return Number(text);
+  const at = text ? Date.parse(text) : NaN;
+  return Number.isNaN(at) ? undefined : Math.max(0, Math.ceil((at - now) / 1000));
 }
 
 export function retryAfterSeconds(headers: HeaderSource, body: unknown, now = Date.now()): number | undefined {
-  const value = headers?.get("retry-after")?.trim();
-  if (value && /^\d+$/.test(value)) return Number(value);
-  const at = value ? Date.parse(value) : NaN;
-  if (!Number.isNaN(at)) return Math.max(0, Math.ceil((at - now) / 1000));
-  const fromBody = asRecord(body).retry_after;
-  return typeof fromBody === "number" && fromBody >= 0 ? fromBody : undefined;
+  const fromHeader = waitSeconds(headers?.get("retry-after"), now);
+  if (fromHeader !== undefined) return fromHeader;
+  for (const source of bodySources(body)) {
+    for (const key of RETRY_AFTER_KEYS) {
+      const seconds = waitSeconds(source[key], now);
+      if (seconds !== undefined) return seconds;
+    }
+  }
+  return undefined;
 }
 
 export function isEdgeBlock(body: unknown, headers: HeaderSource): boolean {
