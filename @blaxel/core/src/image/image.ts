@@ -1,4 +1,5 @@
 import { listImages, listImageTags, type ListImagesData, type ListImageTagsData } from "../client/index.js";
+import { registeredCode, retryAfterSeconds, shouldRetrySignal } from "../common/error-signals.js";
 import { createPaginatedList } from "../common/pagination.js";
 import { DockerfileParser, Dockerfile } from "dockerfile-ast";
 import { Metadata, MetadataLabels, SandboxRuntime, Sandbox, SandboxSpec } from "../client/types.gen.js";
@@ -88,6 +89,41 @@ const BUILD_REGION_PATTERN = /^[a-z0-9][a-z0-9-]{0,62}$/;
 // Where `bl deploy` puts registry credentials in the build context. The builder
 // pulls FROM images with them and leaves the file out of the image.
 const BUILD_DOCKER_CONFIG_PATH = [".docker", "config.json"];
+
+const BUILD_BACKLOG_TEXT = "builds are waiting";
+const RETRYABLE_LIMIT_CODES = ["WORKSPACE_RATE_LIMIT_EXCEEDED", "RATE_LIMIT_EXCEEDED", "BUILD_QUEUE_FULL"];
+
+function parseErrorBody(text: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(text);
+    return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function buildLimitHint(status: number, text: string, headers?: Headers): string {
+  if (status !== 429) return "";
+  const body = parseErrorBody(text);
+  const code = registeredCode(body) ?? (headers?.get("x-blaxel-error-code")?.trim() || undefined);
+  const { error, message } = body;
+  const said = typeof error === "string" ? error : typeof message === "string" ? message : "";
+  const legacy = code === undefined && body.code === 429;
+  const backlog = code === "BUILD_QUEUE_FULL" || (legacy && said.includes(BUILD_BACKLOG_TEXT));
+  const quota = code === "QUOTA_EXCEEDED" || (legacy && !backlog && said.includes("/account/plan-quotas"));
+  const limited = backlog || (code !== undefined && RETRYABLE_LIMIT_CODES.includes(code));
+  const retryable = shouldRetrySignal(headers, body) ?? (quota ? false : limited ? true : undefined);
+  if (retryable === false) {
+    return quota
+      ? " (not retryable until usage drops or the quota is raised: https://docs.blaxel.ai/Security/Quotas)"
+      : " (the server says not to retry)";
+  }
+  if (retryable === undefined) return "";
+  const wait = retryAfterSeconds(headers, body);
+  const after = wait === undefined ? "with backoff" : `after ${wait} s`;
+  if (backlog) return ` (the account's build queue is full: retry ${after}, once some builds finish)`;
+  return ` (rate limited: retry ${after})`;
+}
 
 // Registry credentials for the build as Docker config.json text. Errors never
 // include the value: it holds credentials.
@@ -948,7 +984,7 @@ export class ImageInstance {
 
     if (response.status >= 400) {
       const text = await response.text();
-      throw new Error(`Failed to create sandbox: ${response.status} - ${text}`);
+      throw new Error(`Failed to create sandbox: ${response.status} - ${text}${buildLimitHint(response.status, text, response.headers)}`);
     }
 
     if (!uploadUrl) {
