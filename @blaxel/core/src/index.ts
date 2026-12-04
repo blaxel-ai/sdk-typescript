@@ -12,6 +12,7 @@ export * from "./common/internal.js";
 export * from "./common/logger.js";
 export * from "./common/pagination.js";
 export * from "./common/settings.js";
+export { setServerWarningHandler, type ServerWarningHandler } from "./common/serverWarnings.js";
 export * from "./common/webhook.js";
 export * from "./drive/index.js";
 export * from "./image/index.js";
