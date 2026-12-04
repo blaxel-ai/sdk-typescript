@@ -48,6 +48,11 @@ class Logger {
     this.logger = logger;
   }
 
+  /** Whether the app has set a logger with `setLogger`. */
+  hasLogger(): boolean {
+    return this.logger !== null;
+  }
+
   parseArgs(args: unknown[]) : string {
     return args.map((arg) => {
       if (arg instanceof Error) {

@@ -1,3 +1,5 @@
+import { reportServerWarnings } from "../common/serverWarnings.js";
+
 /**
  * Response interceptor that enhances authentication error messages (401/403)
  * with a link to the authentication documentation.
@@ -57,7 +59,14 @@ export const authenticationErrorInterceptor: ResponseInterceptor = async (
   }
 };
 
+/** Reports the notices the API sends in `Warning: 299` headers. */
+export const serverWarningInterceptor: ResponseInterceptor = (response: Response) => {
+  reportServerWarnings(response.headers);
+  return Promise.resolve(response);
+};
+
 export const responseInterceptors: ResponseInterceptor[] = [
+  serverWarningInterceptor,
   authenticationErrorInterceptor,
 ];
 
