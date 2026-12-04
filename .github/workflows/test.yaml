@@ -122,6 +122,11 @@ jobs:
         working-directory: '@blaxel/core'
         run: npx vitest run --config vitest.config.ts src/sandbox/process
 
+      # Device-mode refresh token rotation against a loopback token server and a temp HOME.
+      - name: Run refresh token rotation tests
+        working-directory: '@blaxel/core'
+        run: npx vitest run --config vitest.config.ts src/authentication/refreshRotation.test.ts
+
   eve-sandbox-contract-tests:
     name: eve sandbox contract tests
     runs-on: ubuntu-latest
