@@ -53,6 +53,32 @@ const SAFE_ERROR_NAMES = new Set([
   "AggregateError",
 ]);
 
+/**
+ * The SDK's own typed error classes. These are not unhandled SDK faults: the
+ * SDK throws them on purpose to hand the caller a server response or an
+ * expected operational condition.
+ *
+ *   - `ResponseError` / `SandboxGatewayError`: an HTTP status the server
+ *     returned (404, 401, 403, 409, 429, 5xx, ...).
+ *   - `SandboxCreationTimeoutError`: a sandbox did not become ready in time.
+ *   - `CredentialsError`: credentials are missing or incomplete.
+ *
+ * Reporting these as "unhandled SDK exceptions" floods the SDK's error tracking
+ * with application-level and operational noise that says nothing about a defect
+ * in @blaxel/core (a genuine SDK bug still surfaces as a TypeError/RangeError/
+ * ReferenceError or a plain Error, none of which are listed here). Matched by
+ * `name` so this module stays decoupled from the error classes: importing them
+ * would form an import cycle (sentry -> action -> interceptors -> lazyInit ->
+ * sentry), and the names are string literals the classes set, so they survive
+ * minification.
+ */
+const INTENTIONAL_SDK_ERROR_NAMES = new Set([
+  "ResponseError",
+  "SandboxGatewayError",
+  "SandboxCreationTimeoutError",
+  "CredentialsError",
+]);
+
 const MAX_IN_FLIGHT_EVENTS = 20;
 const MAX_ACTIVE_H2_ROLLUPS = 20;
 const MAX_CACHED_DOMAIN_TAGS = 100;
@@ -510,6 +536,10 @@ function captureException(error: Error): void {
   }
 
   try {
+    // An intentional SDK error (a surfaced HTTP response or operational
+    // condition) is not an unhandled SDK exception, so it never belongs here.
+    if (INTENTIONAL_SDK_ERROR_NAMES.has(error.name)) return;
+
     const ownedFrames = getOwnedFrames(error);
     if (ownedFrames.length === 0) return;
 

@@ -199,6 +199,32 @@ describe("SDK Sentry boundary", () => {
     }
   });
 
+  it("does not report the SDK's own typed API/operational errors", async () => {
+    const fetchMock = createFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { flushSentry, initSentry } = await import("./sentry.js");
+    initSentry();
+
+    // These are thrown on purpose by the SDK to surface a server response or an
+    // expected operational condition — not unhandled SDK faults. Each one has an
+    // SDK-owned stack (makeSdkError is defined in this file under the package
+    // root), so only the name-based exclusion keeps them out of telemetry.
+    for (const name of [
+      "ResponseError",
+      "SandboxGatewayError",
+      "SandboxCreationTimeoutError",
+      "CredentialsError",
+    ]) {
+      const error = makeSdkError();
+      error.name = name;
+      emitUncaughtExceptionMonitor(error);
+    }
+    await flushSentry();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it("does not attribute an application-owned exception with a later SDK frame", async () => {
     const fetchMock = createFetchMock();
     vi.stubGlobal("fetch", fetchMock);
