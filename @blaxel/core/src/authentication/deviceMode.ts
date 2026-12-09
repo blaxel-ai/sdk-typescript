@@ -5,6 +5,21 @@ import { CredentialsError } from "../common/errors.js";
 import { ConfigStore, readStoredCredentials, withConfigLock, writeStoredTokens } from "./configStore.js";
 import { CredentialsType } from "./types.js";
 
+/**
+ * Token request limits. A request must end well before another process treats
+ * the config lock as stale (30s), even with its one retry. Tests shorten these.
+ */
+export const deviceModeTiming = {
+  requestTimeoutMs: 10_000,
+  retryDelayMs: 250,
+};
+
+function timeoutSignal(ms: number): AbortSignal | undefined {
+  // AbortSignal.timeout is missing on old runtimes (Node < 16.14); go without a timeout there.
+  if (typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") return undefined;
+  return AbortSignal.timeout(ms);
+}
+
 function tokenNeedsRefresh(accessToken: string): boolean {
   if (!accessToken) return true;
   try {
@@ -84,20 +99,22 @@ export class DeviceMode {
     // Another process (the CLI, the MCP bridge, another SDK) may have rotated
     // the shared token already: take its result instead of redeeming ours.
     await withConfigLock(store, async () => {
-      const saved = readStoredCredentials(store);
-      if (saved?.refresh_token && saved.refresh_token !== this.storedRefreshToken) {
-        this.refreshToken = saved.refresh_token;
-        this.storedRefreshToken = saved.refresh_token;
-        if (saved.access_token && !tokenNeedsRefresh(saved.access_token)) {
+      // Throws if the file stays unreadable: never fall back to an older token.
+      const saved = await readStoredCredentials(store);
+      const fileToken = saved?.refresh_token || "";
+      if (fileToken && fileToken !== this.storedRefreshToken) {
+        this.refreshToken = fileToken;
+        this.storedRefreshToken = fileToken;
+        if (saved?.access_token && !tokenNeedsRefresh(saved.access_token)) {
           this.accessToken = saved.access_token;
           return;
         }
       }
       const sent = this.refreshToken;
       await this.redeem();
-      if (this.refreshToken !== sent) {
+      if (saved && this.refreshToken !== sent) {
         const tokens = { refresh_token: this.refreshToken, access_token: this.accessToken };
-        if (writeStoredTokens(store, tokens)) this.storedRefreshToken = this.refreshToken;
+        if (writeStoredTokens(store, fileToken, tokens)) this.storedRefreshToken = this.refreshToken;
       }
     });
   }
@@ -106,13 +123,7 @@ export class DeviceMode {
     if (!this.refreshToken || this.refreshToken === this.rejectedRefreshToken) {
       throw this.sessionExpired();
     }
-    const response = await oauthToken({
-      body: {
-        grant_type: "refresh_token",
-        device_code: this.deviceCode,
-        refresh_token: this.refreshToken,
-      },
-    });
+    const response = await this.requestToken();
     if (response.error) {
       const code = response.error.error;
       if (response.response?.status === 400 || code === "invalid_grant") {
@@ -127,6 +138,32 @@ export class DeviceMode {
     if (rotated && rotated !== this.refreshToken) {
       this.refreshToken = rotated;
     }
+  }
+
+  /**
+   * One retry, with the same token, after a network error, timeout or 5xx: the
+   * server may have consumed the token, and within its grace window it returns
+   * the same successor. Without the retry, the next refresh would reuse a
+   * spent token after the window, and the server would revoke the session.
+   */
+  private async requestToken() {
+    const send = () =>
+      oauthToken({
+        body: {
+          grant_type: "refresh_token",
+          device_code: this.deviceCode,
+          refresh_token: this.refreshToken,
+        },
+        signal: timeoutSignal(deviceModeTiming.requestTimeoutMs),
+      });
+    try {
+      const response = await send();
+      if ((response.response?.status ?? 0) < 500) return response;
+    } catch {
+      // network error or timeout: retried below
+    }
+    await new Promise((resolve) => setTimeout(resolve, deviceModeTiming.retryDelayMs));
+    return send();
   }
 
   private sessionExpired() {

@@ -18,33 +18,55 @@ export type ConfigStore = {
 const LOCK_TIMEOUT_MS = 10_000;
 const LOCK_STALE_MS = 30_000;
 const LOCK_POLL_MS = 50;
+// About half a second of re-reads before an unparsable config is an error.
+const READ_RETRIES = 10;
+const READ_RETRY_MS = 50;
 
 export function defaultConfigPath(): string | null {
   if (fs === null || os === null || path === null) return null;
   return path.join(os.homedir(), ".blaxel", "config.yaml");
 }
 
-/** Credentials stored for `workspace`, or null if the file or entry is gone. */
-export function readStoredCredentials(store: ConfigStore): CredentialsType | null {
+/**
+ * Credentials stored for `workspace`, or null if the file or the entry is gone.
+ * Writers that skip the lock (older CLIs and SDKs) write in place, so an empty
+ * or unparsable file is read again; if it stays that way this throws, because
+ * redeeming an older in-memory token instead could get the session revoked.
+ */
+export async function readStoredCredentials(store: ConfigStore): Promise<CredentialsType | null> {
   if (fs === null) return null;
-  try {
-    const parsed = yaml.parse(fs.readFileSync(store.path, "utf8")) as {
-      workspaces?: { name: string; credentials?: CredentialsType }[];
-    };
-    const entry = parsed?.workspaces?.find((w) => w.name === store.workspace);
-    return entry?.credentials ?? null;
-  } catch {
-    return null;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const content = fs.readFileSync(store.path, "utf8");
+      if (content.trim()) {
+        const parsed = yaml.parse(content) as {
+          workspaces?: { name: string; credentials?: CredentialsType }[];
+        } | null;
+        if (parsed !== null && typeof parsed === "object") {
+          const entry = parsed.workspaces?.find((w) => w.name === store.workspace);
+          return entry?.credentials ?? null;
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    }
+    if (attempt >= READ_RETRIES) {
+      throw new Error("Cannot read the Blaxel config file (~/.blaxel/config.yaml); not refreshing the session.");
+    }
+    await new Promise((resolve) => setTimeout(resolve, READ_RETRY_MS));
   }
 }
 
 /**
  * Replace the workspace's tokens in the config and leave every other field as
- * the CLI wrote it. Written to a temp file and renamed over the original, so
- * a concurrent reader sees either the old or the new file, never a torn one.
+ * the CLI wrote it. Skipped, returning false, when the stored refresh token is
+ * no longer `expected`: another login was saved meanwhile and must not be
+ * overwritten. Written to a temp file, synced and renamed over the original,
+ * so a concurrent reader sees either the old or the new file, never a torn one.
  */
 export function writeStoredTokens(
   store: ConfigStore,
+  expected: string,
   tokens: { refresh_token: string; access_token: string }
 ): boolean {
   if (fs === null || path === null) return false;
@@ -58,6 +80,8 @@ export function writeStoredTokens(
       (item) => yaml.isMap(item) && item.get("name") === store.workspace
     );
     if (index < 0) return false;
+    const current: unknown = doc.getIn(["workspaces", index, "credentials", "refresh_token"]);
+    if ((typeof current === "string" ? current : "") !== expected) return false;
     doc.setIn(["workspaces", index, "credentials", "refresh_token"], tokens.refresh_token);
     doc.setIn(["workspaces", index, "credentials", "access_token"], tokens.access_token);
     // Same layout as the CLI's gopkg.in/yaml.v2 output: unindented sequences, no folding.
@@ -65,7 +89,13 @@ export function writeStoredTokens(
 
     const mode = fs.statSync(target).mode & 0o777;
     tmp = `${target}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    fs.writeFileSync(tmp, content, { mode: mode || 0o600, flag: "wx" });
+    const fd = fs.openSync(tmp, "wx", mode || 0o600);
+    try {
+      fs.writeFileSync(fd, content);
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
     fs.renameSync(tmp, target);
     tmp = null;
     return true;

@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CredentialsError } from "../common/errors.js";
-import { DeviceMode } from "./deviceMode.js";
+import { DeviceMode, deviceModeTiming } from "./deviceMode.js";
 import { authentication } from "./index.js";
 
 // ENG-35116: the control plane rotates device-mode refresh tokens. These tests
@@ -52,15 +52,22 @@ type TokenServer = {
 /**
  * A /oauth/token endpoint. With `rotate`, each redemption returns
  * `refresh-<n+1>` and any later use of a redeemed token is a 400
- * invalid_grant. Access tokens are handed out from `accessTokens` in order.
+ * invalid_grant, unless it comes within `graceMs`: then the same successor is
+ * returned, as the control plane does. Access tokens are handed out from
+ * `accessTokens` in order. `failFirst` consumes the first token sent and then
+ * answers 502, or never answers ("hang"). `failAll` answers 502 to everything.
  */
 async function startTokenServer(options: {
   rotate: boolean;
   accessTokens: string[];
   rejectAll?: boolean;
+  graceMs?: number;
+  failFirst?: "hang" | 502;
+  failAll?: boolean;
+  onRedeem?: () => void;
 }): Promise<TokenServer> {
   const redeemed: string[] = [];
-  const used = new Set<string>();
+  const consumed = new Map<string, { at: number; answer: string }>();
   let issued = 0;
   const server: Server = createServer((request, response) => {
     let body = "";
@@ -68,10 +75,21 @@ async function startTokenServer(options: {
     request.on("end", () => {
       const grant = JSON.parse(body) as { refresh_token: string };
       redeemed.push(grant.refresh_token);
+      options.onRedeem?.();
       // Hold the response so concurrent callers overlap.
       setTimeout(() => {
         response.setHeader("Content-Type", "application/json");
-        if (options.rejectAll || used.has(grant.refresh_token)) {
+        if (options.failAll) {
+          response.statusCode = 502;
+          response.end("{}");
+          return;
+        }
+        const earlier = consumed.get(grant.refresh_token);
+        if (earlier && Date.now() - earlier.at < (options.graceMs ?? 0)) {
+          response.end(earlier.answer);
+          return;
+        }
+        if (options.rejectAll || earlier) {
           response.statusCode = 400;
           response.end(JSON.stringify({ error: "invalid_grant" }));
           return;
@@ -81,14 +99,21 @@ async function startTokenServer(options: {
           response.end(JSON.stringify({ access_token, token_type: "Bearer", expires_in: 3600 }));
           return;
         }
-        used.add(grant.refresh_token);
         const next = Number(grant.refresh_token.split("-").pop()) + 1;
-        response.end(JSON.stringify({
+        const answer = JSON.stringify({
           access_token,
           refresh_token: `refresh-${next}`,
           token_type: "Bearer",
           expires_in: 3600,
-        }));
+        });
+        consumed.set(grant.refresh_token, { at: Date.now(), answer });
+        if (redeemed.length === 1 && options.failFirst === "hang") return;
+        if (redeemed.length === 1 && options.failFirst === 502) {
+          response.statusCode = 502;
+          response.end("{}");
+          return;
+        }
+        response.end(answer);
       }, 100);
     });
   });
@@ -140,6 +165,8 @@ describe("device-mode refresh token rotation", () => {
   }
 
   afterEach(async () => {
+    deviceModeTiming.requestTimeoutMs = 10_000;
+    chmodSync(join(home, ".blaxel"), 0o700);
     await tokenServer?.close();
     tokenServer = null;
     for (const key of SAVED_ENV) {
@@ -298,6 +325,106 @@ workspaces:
     await client.authenticate();
 
     expect(server.redeemed).toEqual(["refresh-0", "refresh-1"]);
+    expect(readConfig()).toBe(CLI_CONFIG);
+  });
+
+  it("abandons a token request that stalls and retries it once with the same token", async () => {
+    deviceModeTiming.requestTimeoutMs = 400;
+    const server = await useTokenServer({ rotate: true, accessTokens: [FRESH_1], graceMs: 30_000, failFirst: "hang" });
+    const client = authentication() as DeviceMode;
+
+    await client.authenticate();
+
+    expect(server.redeemed).toEqual(["refresh-0", "refresh-0"]);
+    expect(client.token).toBe(FRESH_1);
+    expect(readConfig()).toContain("refresh_token: refresh-1\n");
+  });
+
+  it("retries once after a 5xx from a server that consumed the token, and saves the successor", async () => {
+    const server = await useTokenServer({ rotate: true, accessTokens: [FRESH_1], graceMs: 30_000, failFirst: 502 });
+    const client = authentication() as DeviceMode;
+
+    await client.authenticate();
+
+    expect(server.redeemed).toEqual(["refresh-0", "refresh-0"]);
+    expect(client.token).toBe(FRESH_1);
+    expect(readConfig()).toContain("refresh_token: refresh-1\n");
+  });
+
+  it("gives up after a second 5xx instead of retrying in a loop", async () => {
+    const server = await useTokenServer({ rotate: true, accessTokens: [], failAll: true });
+    const client = authentication() as DeviceMode;
+
+    const error = await client.authenticate().catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(CredentialsError);
+    expect(server.redeemed).toEqual(["refresh-0", "refresh-0"]);
+    expect(readConfig()).toBe(CLI_CONFIG);
+  });
+
+  it("reads an empty config again until the writer finishes, then uses what it saved", async () => {
+    const server = await useTokenServer({ rotate: true, accessTokens: [FRESH_2] });
+    const client = authentication() as DeviceMode;
+    writeConfig("");
+    const path = configPath;
+    const finished = new Promise<void>((resolve) => setTimeout(() => {
+      writeFileSync(path, CLI_CONFIG.replace(EXPIRED_0, FRESH_1).replace("refresh-0", "refresh-1"));
+      resolve();
+    }, 150));
+
+    await client.authenticate();
+    await finished;
+
+    expect(server.redeemed).toEqual([]);
+    expect(client.token).toBe(FRESH_1);
+  });
+
+  it("fails without redeeming when the config stays unparsable", async () => {
+    const server = await useTokenServer({ rotate: true, accessTokens: [FRESH_1] });
+    const client = authentication() as DeviceMode;
+    const torn = "workspaces:\n- name: main\n  credentials: {refresh_token: refr";
+    writeConfig(torn);
+
+    await expect(client.authenticate()).rejects.toThrow(/Cannot read the Blaxel config file/);
+
+    expect(server.redeemed).toEqual([]);
+    expect(readConfig()).toBe(torn);
+  });
+
+  it("does not overwrite a login saved while its token request was in flight, and adopts it next", async () => {
+    let loggedIn = false;
+    const server = await useTokenServer({
+      rotate: true,
+      accessTokens: [EXPIRED_1, EXPIRED_2],
+      onRedeem: () => {
+        if (loggedIn) return;
+        loggedIn = true;
+        // A writer that skips the lock, such as an older CLI running `bl login`.
+        writeConfig(CLI_CONFIG.replace("refresh-0", "refresh-7"));
+      },
+    });
+    const client = authentication() as DeviceMode;
+
+    await client.authenticate();
+    const afterFirst = readConfig();
+    await client.authenticate();
+
+    expect(afterFirst).toBe(CLI_CONFIG.replace("refresh-0", "refresh-7"));
+    expect(server.redeemed).toEqual(["refresh-0", "refresh-7"]);
+    expect(readConfig()).toContain("refresh_token: refresh-8\n");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("refreshes in memory when the config directory is read-only", async () => {
+    const server = await useTokenServer({ rotate: true, accessTokens: [EXPIRED_1, EXPIRED_2] });
+    const client = authentication() as DeviceMode;
+    chmodSync(join(home, ".blaxel"), 0o500);
+
+    await client.authenticate();
+    await client.authenticate();
+
+    expect(server.redeemed).toEqual(["refresh-0", "refresh-1"]);
+    expect(client.token).toBe(EXPIRED_2);
     expect(readConfig()).toBe(CLI_CONFIG);
   });
 });
