@@ -60,6 +60,8 @@ type TokenServer = {
 async function startTokenServer(options: {
   rotate: boolean;
   accessTokens: string[];
+  /** Without `rotate`: send the redeemed refresh token back unchanged, instead of no refresh token. */
+  echoRefreshToken?: boolean;
   rejectAll?: boolean;
   graceMs?: number;
   failFirst?: "hang" | 502;
@@ -96,7 +98,8 @@ async function startTokenServer(options: {
         }
         const access_token = options.accessTokens[issued++];
         if (!options.rotate) {
-          response.end(JSON.stringify({ access_token, token_type: "Bearer", expires_in: 3600 }));
+          const refresh_token = options.echoRefreshToken ? grant.refresh_token : undefined;
+          response.end(JSON.stringify({ access_token, refresh_token, token_type: "Bearer", expires_in: 3600 }));
           return;
         }
         const next = Number(grant.refresh_token.split("-").pop()) + 1;
@@ -281,8 +284,11 @@ workspaces:
     expect(existsSync(`${configPath}.lock`)).toBe(false);
   });
 
-  it("keeps working against a server that never rotates and leaves the config untouched", async () => {
-    const server = await useTokenServer({ rotate: false, accessTokens: [EXPIRED_1, FRESH_2] });
+  it.each([
+    { response: "no refresh_token", echoRefreshToken: false },
+    { response: "the same refresh_token", echoRefreshToken: true },
+  ])("a server that does not rotate ($response): later refreshes resend the original token and the config is untouched", async ({ echoRefreshToken }) => {
+    const server = await useTokenServer({ rotate: false, echoRefreshToken, accessTokens: [EXPIRED_1, FRESH_2] });
     const client = authentication() as DeviceMode;
 
     await client.authenticate();
