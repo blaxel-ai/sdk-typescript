@@ -4,6 +4,19 @@ import { uniqueName, defaultImage, defaultLabels, defaultRegion, sleep } from '.
 
 const SKIP_KEEP_ALIVE = true
 
+// Without waitForCompletion, exec() returns before any output and onLog is fed
+// by a second request (the logs stream), whose latency has a tail well past
+// 500ms. Wait for the last line instead of a fixed delay, then keep the stream
+// open a little longer so a duplicate sent after it would still be caught:
+// close() drops every chunk that arrives after it.
+async function waitForLastLine(logs: string[], marker: string, timeoutMs = 15_000) {
+  const deadline = Date.now() + timeoutMs
+  while (!logs.some(l => l.includes(marker)) && Date.now() < deadline) {
+    await sleep(50)
+  }
+  await sleep(500)
+}
+
 describe('Sandbox Process Operations', () => {
   let sandbox: SandboxInstance
   const sandboxName = uniqueName("process-test")
@@ -175,7 +188,7 @@ describe('Sandbox Process Operations', () => {
       })
 
       await sandbox.process.wait("no-dup-nowait")
-      await sleep(500)
+      await waitForLastLine(logs, "line-5")
       const closeable1 = result as unknown as { close?: () => void }
       closeable1.close?.()
 
@@ -233,7 +246,7 @@ describe('Sandbox Process Operations', () => {
         }
       })
 
-      await sleep(500)
+      await waitForLastLine(logs, "line-5")
       const closeable3 = result as unknown as { close?: () => void }
       closeable3.close?.()
 
