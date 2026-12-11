@@ -130,6 +130,8 @@ export type BlaxelSandboxCreationErrorCode =
  * the `X-Blaxel-Error-Code` header.
  */
 export type BlaxelControlPlaneErrorCode =
+  | "RESOURCE_NOT_FOUND"
+  | "DRIVE_ACCESS_TOKEN_REQUIRED"
   // Limits. Not retryable: the same request is refused until usage drops or
   // the limit is raised.
   | "REQUEST_EXCEEDS_LIMIT"
@@ -139,6 +141,7 @@ export type BlaxelControlPlaneErrorCode =
   | "ONLY_ONE_ALLOWED"
   // Limits that clear on their own: retryable.
   | "JOB_CAPACITY_EXCEEDED"
+  | "CLUSTER_RATE_LIMIT_EXCEEDED"
   | "BUILD_QUEUE_FULL";
 
 /** Known backend codes, including the reserved POLICY_VIOLATION code. */
@@ -157,6 +160,10 @@ export type BlaxelApiErrorBody = {
   error: string;
   /** HTTP status code (a number, not a string code). */
   code: number;
+  /** Registered code on enriched /v0 responses. Older responses omit it. */
+  error_code?: BlaxelErrorCode | (string & Record<never, never>);
+  retryable?: boolean;
+  request_id?: string;
 };
 
 /** Control-plane error body of sandbox creation and fork. */

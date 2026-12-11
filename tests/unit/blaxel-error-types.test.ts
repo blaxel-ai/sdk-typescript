@@ -14,6 +14,7 @@ import {
   getBlaxelErrorMessage,
   getBlaxelErrorRequestId,
   getBlaxelErrorStatus,
+  getImage,
   getSandbox,
   isBlaxelError,
   ResponseError,
@@ -68,6 +69,24 @@ async function thrownBody(text: string, status: number): Promise<unknown> {
 }
 
 describe("existing control-plane thrown values", () => {
+  it("distinguishes a missing image from a gateway 404", async () => {
+    const client = new SandboxAction({
+      metadata: { name: "test" }, spec: {}, forceUrl: "https://api.test", headers: {},
+    }).client;
+    const body: BlaxelApiErrorBody = {
+      code: 404, error: "Image not found", error_code: "RESOURCE_NOT_FOUND", retryable: false,
+    };
+    const err: unknown = await getImage({
+      client, path: { resourceType: "sandbox", imageName: "missing" },
+      fetch: () => Promise.resolve(Response.json(body, { status: 404 })),
+      throwOnError: true,
+    }).catch((error: unknown) => error);
+    expect(isBlaxelError(err)).toBe(true);
+    expect(getBlaxelErrorStatus(err)).toBe(404);
+    expect(getBlaxelErrorCode(err)).toBe("RESOURCE_NOT_FOUND");
+    expect(getBlaxelErrorCode(platform)).toBe("WORKLOAD_UNAVAILABLE");
+  });
+
   it.each([
     { body: generic, code: 404, status: 404, message: generic.error },
     { body: action, code: action.code, status: 409, message: action.message },
@@ -334,6 +353,7 @@ describe("the registered error contract", () => {
   });
 
   it("lists the limit and edge codes in the known code types", () => {
+    expectTypeOf<"RESOURCE_NOT_FOUND">().toMatchTypeOf<BlaxelControlPlaneErrorCode>();
     expectTypeOf<"REQUEST_BLOCKED">().toMatchTypeOf<BlaxelGatewayErrorCode>();
     expectTypeOf<"WORKSPACE_ACCESS_DENIED">().toMatchTypeOf<BlaxelAuthErrorCode>();
     expectTypeOf<"PLAN_LIMIT_REACHED">().toMatchTypeOf<BlaxelControlPlaneErrorCode>();
