@@ -3,10 +3,9 @@ import { blModel, blTools } from "@blaxel/mastra"
 import { SandboxInstance } from "@blaxel/core"
 import { generateText } from "ai"
 import { uniqueName, defaultImage, defaultLabels } from '../sandbox/helpers.js'
+import { integrationModel } from "./config.js"
 
-const testModels = [
-  "sandbox-openai",
-]
+const testModels = [integrationModel]
 
 describe('Mastra Integration', () => {
   const sandboxName = uniqueName("mastra-model-test")
