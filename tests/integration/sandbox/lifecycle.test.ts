@@ -147,7 +147,9 @@ describe('Sandbox Lifecycle and Expiration', () => {
       const testFile = "/tmp/lifecycle-date-test-marker.txt"
       const testContent = "this-should-not-persist-lifecycle-date"
 
-      const expirationDate = new Date(Date.now() + 1000) // 1 second from now
+      // The API rejects a date already in the past when it validates the
+      // request, so leave room for request latency and clock skew.
+      const expirationDate = new Date(Date.now() + 15_000)
 
       const firstSandbox = await SandboxInstance.create({
         name,
@@ -166,8 +168,8 @@ describe('Sandbox Lifecycle and Expiration', () => {
       const written = await firstSandbox.fs.read(testFile)
       expect(written).toBe(testContent)
 
-      // Wait for date expiration + buffer
-      await sleep(1100)
+      // Wait until the expiration date has passed, plus a buffer
+      await sleep(Math.max(0, expirationDate.getTime() - Date.now()) + 1500)
 
       const retrievedSandbox = await SandboxInstance.get(name)
       expect(retrievedSandbox.status).toBe("TERMINATED")
