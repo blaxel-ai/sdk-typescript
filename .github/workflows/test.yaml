@@ -122,6 +122,10 @@ jobs:
         working-directory: '@blaxel/core'
         run: npx vitest run --config vitest.config.ts src/sandbox/process
 
+      - name: Run API Warning header tests
+        working-directory: '@blaxel/core'
+        run: npx vitest run --config vitest.config.ts src/common/serverWarnings.test.ts
+
       # Device-mode refresh token rotation against a loopback token server and a temp HOME.
       - name: Run refresh token rotation tests
         working-directory: '@blaxel/core'
