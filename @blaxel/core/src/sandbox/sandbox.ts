@@ -222,7 +222,8 @@ export class SandboxCreateError extends Error {
     Object.defineProperty(this, "response", { value: response, enumerable: false });
     const own = this as unknown as Record<string, unknown>;
     for (const [key, value] of Object.entries(record)) {
-      if (!RESERVED_ERROR_KEYS.has(key) && value !== undefined) own[key] = value;
+      // Never shadow a member of the error or its prototypes (toString, valueOf...).
+      if (!RESERVED_ERROR_KEYS.has(key) && !(key in own) && value !== undefined) own[key] = value;
     }
     const set = (key: string, value: unknown) => {
       if (value !== undefined) own[key] = value;
@@ -303,6 +304,7 @@ const DEFAULT_RETRYABLE = new Map<string, boolean>([
   ["QUOTA_EXCEEDED", false],
   ["WORKSPACE_RATE_LIMIT_EXCEEDED", true],
   ["RATE_LIMIT_EXCEEDED", true],
+  ["CLUSTER_RATE_LIMIT_EXCEEDED", true],
   ["AUTHENTICATION_UNAVAILABLE", true],
   ["AUTHENTICATION_FAILED", false],
   ["REQUEST_BLOCKED", false],
@@ -347,7 +349,9 @@ const EDGE_BLOCKED_MESSAGE =
 
 const RATE_LIMIT_REASONS: Record<string, string> = {
   WORKSPACE_RATE_LIMIT_EXCEEDED: "too many creations in flight in this workspace",
+  // The region's limit: RATE_LIMIT_EXCEEDED on older APIs, CLUSTER_RATE_LIMIT_EXCEEDED since.
   RATE_LIMIT_EXCEEDED: "the region's creation rate limit was reached",
+  CLUSTER_RATE_LIMIT_EXCEEDED: "the region's creation rate limit was reached",
 };
 
 // The error a rejected creation is thrown with: the API's error body, with a

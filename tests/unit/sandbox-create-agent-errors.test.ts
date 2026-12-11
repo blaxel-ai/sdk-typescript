@@ -378,6 +378,19 @@ describe("SandboxInstance.create on a limit or an edge block", () => {
     );
   });
 
+  it("says a 429 CLUSTER_RATE_LIMIT_EXCEEDED is the region's limit and retryable without a body signal", async () => {
+    const body = { error_code: "CLUSTER_RATE_LIMIT_EXCEEDED", code: 429, message: "Too many operations are in progress in this region.", status_code: 429 };
+    mockedCreate.mockResolvedValueOnce(rejected(429, body, { "Retry-After": "5" }));
+
+    const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
+
+    expect(mockedCreate).toHaveBeenCalledTimes(1);
+    expect(error).toMatchObject({ code: "CLUSTER_RATE_LIMIT_EXCEEDED", status: 429, retryable: true, retry_after: 5 });
+    expect((error as { message: string }).message).toBe(
+      "Too many operations are in progress in this region. (HTTP 429 CLUSTER_RATE_LIMIT_EXCEEDED: the region's creation rate limit was reached; retry after 5 s)",
+    );
+  });
+
   it("says to back off on a WORKSPACE_RATE_LIMIT_EXCEEDED without Retry-After", async () => {
     const body = { code: "WORKSPACE_RATE_LIMIT_EXCEEDED", message: "Too many sandbox creations", status_code: 429 };
     mockedCreate.mockResolvedValueOnce(rejected(429, body));
@@ -659,7 +672,7 @@ describe("SandboxInstance.create throws a SandboxCreateError", () => {
     expect((error as Error).message).toMatch(/\(HTTP 429 WORKSPACE_RATE_LIMIT_EXCEEDED: .*; retry after 1 s\)$/);
   });
 
-  it.each(["response", "body", "name", "stack", "toJSON", "constructor", "__proto__"])(
+  it.each(["response", "body", "name", "stack", "toJSON", "constructor", "__proto__", "toString", "valueOf", "hasOwnProperty"])(
     "keeps its own %s when the body has a field of that name",
     async (key) => {
       const raw = JSON.parse(`{"code":"CONFLICT","message":"taken","status_code":409,"${key}":{"from":"the server"}}`) as Record<string, unknown>;
@@ -675,6 +688,8 @@ describe("SandboxInstance.create throws a SandboxCreateError", () => {
       expect(err.response).toBeInstanceOf(Response);
       expect(err.message).toBe("taken (HTTP 409 CONFLICT)");
       expect(typeof err.stack).toBe("string");
+      expect(String(err)).toBe("SandboxCreateError: taken (HTTP 409 CONFLICT)");
+      expect(`${err}`).toBe("SandboxCreateError: taken (HTTP 409 CONFLICT)");
       expect(JSON.parse(JSON.stringify(err))).toMatchObject({ code: "CONFLICT", status: 409, message: "taken (HTTP 409 CONFLICT)" });
     },
   );
