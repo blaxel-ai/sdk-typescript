@@ -3,6 +3,7 @@ import {
   getBlaxelErrorMessage,
   getBlaxelErrorRequestId,
   getBlaxelErrorStatus,
+  getImage,
   isBlaxelError,
   ResponseError,
   SandboxCreateError,
@@ -35,14 +36,28 @@ describe("API error types over current thrown values", () => {
   it("reads the raw control-plane body for a missing sandbox", async () => {
     const err: unknown = await SandboxInstance.get(uniqueName("missing-errors")).catch((err: unknown) => err);
     expect(err).not.toBeInstanceOf(Error);
-    expect(err).toMatchObject({ code: 404 });
+    expect(err).toMatchObject({ code: 404, error_code: "RESOURCE_NOT_FOUND" });
     expect(err).toHaveProperty("error");
     expect(isBlaxelError(err)).toBe(true);
-    expect(getBlaxelErrorCode(err)).toBe(404);
+    expect(getBlaxelErrorCode(err)).toBe("RESOURCE_NOT_FOUND");
     expect(getBlaxelErrorStatus(err)).toBe(404);
     expect(getBlaxelErrorMessage(err)).toEqual(expect.any(String));
-    expect(getBlaxelErrorRequestId(err)).toBeUndefined();
+    expect(getBlaxelErrorRequestId(err)).toEqual(expect.any(String));
+    expect(err).toHaveProperty("request_id", getBlaxelErrorRequestId(err));
     expect(structuredClone(err)).toEqual(err);
+  }, 15_000);
+
+  it("distinguishes a missing sandbox image from a gateway 404", async () => {
+    const { error, response } = await getImage({
+      path: { resourceType: "sandbox", imageName: uniqueName("missing-image") },
+      throwOnError: false,
+    });
+    expect(response.status).toBe(404);
+    expect(response.headers.get("x-blaxel-error-code")).toBe("RESOURCE_NOT_FOUND");
+    expect(response.headers.has("x-blaxel-source")).toBe(false);
+    expect(error).toMatchObject({ code: 404, error_code: "RESOURCE_NOT_FOUND", retryable: false });
+    expect(error).not.toHaveProperty("origin");
+    expect(getBlaxelErrorCode(error)).toBe("RESOURCE_NOT_FOUND");
   }, 15_000);
 
   it("throws a sandbox-create error as a SandboxCreateError with its code, status and request ID", async () => {
