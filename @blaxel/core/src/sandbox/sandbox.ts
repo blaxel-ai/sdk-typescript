@@ -304,7 +304,7 @@ const DEFAULT_RETRYABLE = new Map<string, boolean>([
   ["QUOTA_EXCEEDED", false],
   ["WORKSPACE_RATE_LIMIT_EXCEEDED", true],
   ["RATE_LIMIT_EXCEEDED", true],
-  ["CLUSTER_RATE_LIMIT_EXCEEDED", true],
+  ["REGION_RATE_LIMIT_EXCEEDED", true],
   ["AUTHENTICATION_UNAVAILABLE", true],
   ["AUTHENTICATION_FAILED", false],
   ["REQUEST_BLOCKED", false],
@@ -349,9 +349,9 @@ const EDGE_BLOCKED_MESSAGE =
 
 const RATE_LIMIT_REASONS: Record<string, string> = {
   WORKSPACE_RATE_LIMIT_EXCEEDED: "too many creations in flight in this workspace",
-  // The region's limit: RATE_LIMIT_EXCEEDED on older APIs, CLUSTER_RATE_LIMIT_EXCEEDED since.
+  // The region's limit: RATE_LIMIT_EXCEEDED on older APIs, REGION_RATE_LIMIT_EXCEEDED since.
   RATE_LIMIT_EXCEEDED: "the region's creation rate limit was reached",
-  CLUSTER_RATE_LIMIT_EXCEEDED: "the region's creation rate limit was reached",
+  REGION_RATE_LIMIT_EXCEEDED: "the region's creation rate limit was reached",
 };
 
 // The error a rejected creation is thrown with: the API's error body, with a
