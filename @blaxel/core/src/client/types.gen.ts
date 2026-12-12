@@ -1293,6 +1293,168 @@ export type FunctionSpecWritable = {
 };
 
 /**
+ * Analytics of the completed GitHub runner jobs of the workspace over a window of days.
+ */
+export type GithubRunnerAnalytics = {
+    /**
+     * Every day of the window, oldest first, days without jobs included.
+     */
+    daily: Array<GithubRunnerAnalyticsDay>;
+    /**
+     * Number of days in the window, today included.
+     */
+    days: number;
+    /**
+     * Number of jobs by duration.
+     */
+    durationBuckets: Array<GithubRunnerDurationBucket>;
+    /**
+     * Up to 5 jobs with the most failed runs, a job being a repository, workflow and job name. Jobs that never failed are left out.
+     */
+    failingJobs: Array<GithubRunnerFailingJob>;
+    /**
+     * Start of the window, midnight UTC of its first day.
+     */
+    from: string;
+    phasePercentiles: GithubRunnerPhasePercentiles;
+    previous?: GithubRunnerAnalyticsTotals;
+    queuePhases: GithubRunnerQueuePhases;
+    /**
+     * True only when the window held more completed jobs than the analysis reads, over 200000; it then covers the latest 200000.
+     */
+    sampled: boolean;
+    /**
+     * The 5 jobs with the longest average duration, a job being a repository, workflow and job name.
+     */
+    slowestJobs: Array<GithubRunnerSlowJob>;
+    /**
+     * End of the window, the time of the request.
+     */
+    to: string;
+    totals: GithubRunnerAnalyticsTotals;
+};
+
+/**
+ * Completed GitHub runner jobs of one UTC day.
+ */
+export type GithubRunnerAnalyticsDay = {
+    /**
+     * Average seconds the jobs ran.
+     */
+    averageDurationSeconds: number;
+    /**
+     * Average seconds from a job being queued to a runner picking it up.
+     */
+    averageQueueSeconds: number;
+    /**
+     * Jobs that were cancelled.
+     */
+    cancelled: number;
+    /**
+     * The day, as YYYY-MM-DD in UTC.
+     */
+    date: string;
+    /**
+     * Jobs that failed, timed out or failed to start.
+     */
+    failed: number;
+    /**
+     * Minutes the jobs ran.
+     */
+    minutes: number;
+    phasePercentiles: GithubRunnerPhasePercentiles;
+    /**
+     * Completed jobs that never ran because GitHub skipped them or concluded them neutral.
+     */
+    skipped: number;
+    /**
+     * Jobs that succeeded.
+     */
+    succeeded: number;
+};
+
+/**
+ * Totals of the completed GitHub runner jobs of an analytics window.
+ */
+export type GithubRunnerAnalyticsTotals = {
+    /**
+     * Average seconds from a job's start to its completion.
+     */
+    averageDurationSeconds: number;
+    /**
+     * Average seconds from a job being queued to a runner picking it up.
+     */
+    averageQueueSeconds: number;
+    /**
+     * Jobs that were cancelled.
+     */
+    cancelled: number;
+    /**
+     * Jobs that failed, timed out or failed to start.
+     */
+    failed: number;
+    /**
+     * Completed jobs that ran, those skipped or neutral left out.
+     */
+    jobs: number;
+    /**
+     * Minutes the jobs ran, from their start to their completion.
+     */
+    minutes: number;
+    /**
+     * Median seconds from a job being queued to a runner picking it up, nearest rank, over the jobs averageQueueSeconds averages.
+     */
+    queueSecondsP50: number;
+    /**
+     * 95th percentile seconds from a job being queued to a runner picking it up, nearest rank, over the jobs averageQueueSeconds averages.
+     */
+    queueSecondsP95: number;
+    /**
+     * Completed jobs that never ran because GitHub skipped them or concluded them neutral. They count toward no other number.
+     */
+    skipped: number;
+    /**
+     * Jobs that succeeded.
+     */
+    succeeded: number;
+    /**
+     * Share of the jobs that succeeded among those that succeeded or failed, from 0 to 1. Cancelled jobs are left out.
+     */
+    successRate: number;
+};
+
+/**
+ * A GitHub App installation connected to the workspace. Workflow jobs of the installation's repositories whose runs-on label is blaxel or blaxel-<runner>[-<vcpu>] run in the workspace's sandboxes. An installation is connected to one workspace at a time; to connect it elsewhere, disconnect it from its workspace first.
+ */
+export type GithubRunnerBinding = TimeFields & OwnerFields & {
+    /**
+     * ID of the GitHub App installation, taken from the request path.
+     */
+    readonly installationId?: string;
+    /**
+     * Login of the GitHub organization or user that owns the installation, as GitHub reports it.
+     */
+    readonly organization?: string;
+    /**
+     * Size in MB of the cache volume each runner sandbox gets: 40 GB, or the largest ephemeral volume the workspace's account may create when that is smaller. 0 when the account may not create one, and runners then work on the sandbox's own disk. Set when the installation is connected, and again when it is connected anew.
+     */
+    readonly volumeSizeMb?: number;
+    /**
+     * Workspace whose sandboxes run the jobs.
+     */
+    readonly workspace?: string;
+};
+
+/**
+ * A GitHub App installation connected to the workspace. Workflow jobs of the installation's repositories whose runs-on label is blaxel or blaxel-<runner>[-<vcpu>] run in the workspace's sandboxes. An installation is connected to one workspace at a time; to connect it elsewhere, disconnect it from its workspace first.
+ */
+export type GithubRunnerBindingWritable = TimeFields & OwnerFields;
+
+export type GithubRunnerBindings = Array<GithubRunnerBinding>;
+
+export type GithubRunnerBindingsWritable = Array<GithubRunnerBindingWritable>;
+
+/**
  * Configuration for running GitHub Actions workflow jobs on Blaxel infrastructure. When repositories are configured, the job acts as a self-hosted GitHub Actions runner. Workflow jobs use runs-on with the Blaxel job name to target a specific runner.
  */
 export type GithubRunnerConfig = {
@@ -1300,6 +1462,594 @@ export type GithubRunnerConfig = {
      * Repositories in owner/repo format that this runner is associated with. The runner will pick up workflow jobs from any of these repositories. If non-empty, the runner is considered enabled.
      */
     repositories?: Array<string>;
+};
+
+/**
+ * The GitHub job a runner sandbox is running or about to run.
+ */
+export type GithubRunnerCurrentJob = {
+    /**
+     * ID of the job on GitHub.
+     */
+    id: string;
+    /**
+     * Name of the job in the workflow.
+     */
+    jobName: string;
+    /**
+     * When the runner picked the job up.
+     */
+    startedAt?: string;
+    /**
+     * Name of the workflow.
+     */
+    workflowName: string;
+};
+
+/**
+ * Number of GitHub runner jobs whose duration falls in a range.
+ */
+export type GithubRunnerDurationBucket = {
+    /**
+     * Number of jobs.
+     */
+    count: number;
+    /**
+     * The duration range.
+     */
+    label: '0-1m' | '1-5m' | '5-10m' | '10-20m' | '20-30m' | '30m+';
+};
+
+/**
+ * A job of a workflow, with how often its runs failed over an analytics window.
+ */
+export type GithubRunnerFailingJob = {
+    /**
+     * Runs that failed, timed out or failed to start.
+     */
+    failed: number;
+    /**
+     * Failed runs over finished runs, from 0 to 1.
+     */
+    failureRate: number;
+    /**
+     * Runs that succeeded or failed. Cancelled runs are left out.
+     */
+    finished: number;
+    /**
+     * Name of the job in the workflow.
+     */
+    jobName: string;
+    /**
+     * Repository, as owner/name.
+     */
+    repository: string;
+    /**
+     * Name of the workflow.
+     */
+    workflowName: string;
+};
+
+/**
+ * A GitHub Actions workflow job whose runs-on label asked for a Blaxel runner, as recorded from GitHub's events and from Blaxel's attempts to start a runner for it. Jobs are kept 30 days.
+ */
+export type GithubRunnerJob = {
+    /**
+     * When the job completed, as GitHub reports it.
+     */
+    completedAt?: string;
+    /**
+     * Result of a completed job, as GitHub reports it.
+     */
+    conclusion?: string;
+    /**
+     * Seconds from startedAt to completedAt.
+     */
+    durationSeconds?: number;
+    /**
+     * Branch the workflow run is for.
+     */
+    headBranch: string;
+    /**
+     * Commit the workflow run is for.
+     */
+    headSha: string;
+    /**
+     * The job on GitHub.
+     */
+    htmlUrl: string;
+    /**
+     * ID of the job on GitHub.
+     */
+    id: string;
+    /**
+     * Name of the job in the workflow.
+     */
+    jobName: string;
+    /**
+     * The runs-on label that asked for a Blaxel runner.
+     */
+    label: string;
+    /**
+     * Processes the kernel killed for running out of memory on the job's runner sandbox while the job ran. Set only when above 0.
+     */
+    oomKills?: number;
+    /**
+     * Seconds from queuedAt to startedAt.
+     */
+    queueSeconds?: number;
+    /**
+     * When GitHub queued the job.
+     */
+    queuedAt?: string;
+    /**
+     * When Blaxel first received the job.
+     */
+    receivedAt?: string;
+    /**
+     * Repository of the job, as owner/name.
+     */
+    repository: string;
+    /**
+     * Attempt of the workflow run, 1 for the first run and higher for re-runs.
+     */
+    runAttempt: number;
+    /**
+     * ID of the workflow run on GitHub.
+     */
+    runId: string;
+    /**
+     * Runner named by the label, default for a plain blaxel label.
+     */
+    runner: string;
+    /**
+     * Name of the GitHub runner that picked the job up.
+     */
+    runnerName?: string;
+    /**
+     * When the runner process started in the sandbox, at the latest attempt to start a runner.
+     */
+    runnerStartedAt?: string;
+    /**
+     * Name of the runner sandbox in the workspace that Blaxel started for the job.
+     */
+    sandbox?: string;
+    /**
+     * Memory in MB the job's runner sandbox gets, read the same way as sandboxVcpu.
+     */
+    sandboxMemoryMb?: number;
+    /**
+     * When the runner sandbox answered, at the latest attempt to start a runner.
+     */
+    sandboxReadyAt?: string;
+    /**
+     * vCPUs the job's runner sandbox gets. On a single job read, from the sandbox the job ran on while it exists; otherwise what the platform gives a sandbox of the label's size in this workspace.
+     */
+    sandboxVcpu?: number;
+    /**
+     * The job's if condition that did not hold, when that is why a skipped job did not run, without its ${{ }} wrapper and with its whitespace collapsed. At most 300 characters.
+     */
+    skipCondition?: string;
+    /**
+     * Names of the jobs a skipped job needs, when it was skipped because one of them did not succeed and it has no if condition of its own. At most 10. Not set together with skipPaths or skipCondition.
+     */
+    skipNeeds?: Array<string>;
+    /**
+     * Path patterns of the workflow's paths filter that matched no changed file, when that is why a skipped job did not run. At most 10. Not set together with skipCondition, and neither is set when the reason is unknown.
+     */
+    skipPaths?: Array<string>;
+    /**
+     * Attempts to start a runner for the job, oldest first, the first 10 kept. Only returned when a single job is read.
+     */
+    startAttempts?: Array<GithubRunnerJobStartAttempt>;
+    /**
+     * Why Blaxel could not start a runner for the job at its latest attempt. Empty when the runner started.
+     */
+    startError?: string;
+    /**
+     * True when the latest attempt to start a runner failed and GitHub still has the job queued. Blaxel keeps trying until a runner picks the job up or GitHub finishes it. False for a refusal that retrying cannot change, such as a run from a fork.
+     */
+    startRetrying?: boolean;
+    /**
+     * When a runner picked the job up, as GitHub reports it.
+     */
+    startedAt?: string;
+    /**
+     * Status of the job on GitHub.
+     */
+    status: 'queued' | 'in_progress' | 'completed';
+    /**
+     * Steps of the job, as GitHub last reported them, at most 100. Only returned when a single job is read.
+     */
+    steps?: Array<GithubRunnerJobStep>;
+    /**
+     * vCPUs of the runner sandbox, from the label.
+     */
+    vcpu: number;
+    /**
+     * Name of the workflow.
+     */
+    workflowName: string;
+};
+
+/**
+ * Cursor-paginated list of the workspace's GitHub runner jobs, newest first. Jobs are listed without their steps.
+ */
+export type GithubRunnerJobList = {
+    /**
+     * Page of jobs.
+     */
+    data?: Array<GithubRunnerJob>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * The end of a GitHub runner job's log, read from GitHub once the job has finished.
+ */
+export type GithubRunnerJobLog = {
+    /**
+     * ready when the log was read, running while the job has not finished, missing when GitHub no longer keeps it, unreadable when GitHub did not answer.
+     */
+    state: 'ready' | 'running' | 'missing' | 'unreadable';
+    /**
+     * The log as GitHub writes it, each line starting with its UTC timestamp; its last 1 MiB, from a line start, when it is longer.
+     */
+    text: string;
+    /**
+     * Whether the text is only the end of a longer log.
+     */
+    truncated: boolean;
+};
+
+/**
+ * An attempt by Blaxel to start a runner for a GitHub Actions job.
+ */
+export type GithubRunnerJobStartAttempt = {
+    /**
+     * When the attempt ended, with the runner process started or with an error.
+     */
+    endedAt?: string;
+    /**
+     * Why the attempt could not start a runner. Empty when the runner started.
+     */
+    error?: string;
+    /**
+     * Name of the runner sandbox in the workspace that the attempt used.
+     */
+    sandbox?: string;
+    /**
+     * When the attempt began.
+     */
+    startedAt?: string;
+};
+
+/**
+ * A step of a GitHub Actions job.
+ */
+export type GithubRunnerJobStep = {
+    /**
+     * When the step completed.
+     */
+    completedAt?: string;
+    /**
+     * Result of a completed step.
+     */
+    conclusion?: string;
+    /**
+     * Name of the step.
+     */
+    name: string;
+    /**
+     * Position of the step in the job.
+     */
+    number: number;
+    /**
+     * When the step started.
+     */
+    startedAt?: string;
+    /**
+     * Status of the step on GitHub.
+     */
+    status: string;
+};
+
+/**
+ * A size of the Blaxel runner labels, as in blaxel-4 or blaxel-ci-4, and what a runner of that size gets.
+ */
+export type GithubRunnerLabelSize = {
+    /**
+     * Memory in MB a runner sandbox of this size gets.
+     */
+    memoryMb: number;
+    /**
+     * The size in the label.
+     */
+    size: number;
+    /**
+     * vCPUs a runner sandbox of this size gets.
+     */
+    vcpu: number;
+};
+
+/**
+ * Median and 95th percentile seconds of each phase between GitHub queueing a job and a runner picking it up, nearest rank, over the jobs that ran on the runner Blaxel started for them.
+ */
+export type GithubRunnerPhasePercentiles = {
+    /**
+     * Jobs the percentiles come from, those that ran on the runner Blaxel started for them with every phase measured.
+     */
+    jobs: number;
+    p50: GithubRunnerQueuePhases;
+    p95: GithubRunnerQueuePhases;
+};
+
+/**
+ * Seconds of each phase between GitHub queueing a job and a runner picking it up, as an average or a percentile.
+ */
+export type GithubRunnerQueuePhases = {
+    /**
+     * From GitHub queueing the job to Blaxel receiving it.
+     */
+    githubSeconds: number;
+    /**
+     * From the runner process starting to the runner picking the job up.
+     */
+    pickupSeconds: number;
+    /**
+     * From the sandbox answering to the runner process starting.
+     */
+    runnerSeconds: number;
+    /**
+     * From Blaxel receiving the job to its runner sandbox answering.
+     */
+    sandboxSeconds: number;
+};
+
+/**
+ * An attempt of a GitHub Actions workflow run and its jobs that asked for a Blaxel runner. Its status, conclusion and times come from those jobs only.
+ */
+export type GithubRunnerRun = {
+    /**
+     * When the run's last job completed. Set only on a completed run.
+     */
+    completedAt?: string;
+    /**
+     * Result of a completed run, from its jobs. failure when any failed, timed out or failed to start, then cancelled, then action_required, skipped when none ran, otherwise success.
+     */
+    conclusion?: 'success' | 'failure' | 'cancelled' | 'action_required' | 'skipped';
+    /**
+     * Seconds from queuedAt to completedAt. Set only on a completed run.
+     */
+    durationSeconds?: number;
+    /**
+     * Branch the run is for.
+     */
+    headBranch: string;
+    /**
+     * Commit the run is for.
+     */
+    headSha: string;
+    /**
+     * The run attempt on GitHub.
+     */
+    htmlUrl: string;
+    /**
+     * The run attempt, as repository/runId/runAttempt.
+     */
+    id: string;
+    /**
+     * The run's jobs that asked for a Blaxel runner, in the order GitHub queued them, without their steps.
+     */
+    jobs: Array<GithubRunnerJob>;
+    /**
+     * When GitHub queued the run's first job.
+     */
+    queuedAt?: string;
+    /**
+     * Repository of the run, as owner/name.
+     */
+    repository: string;
+    /**
+     * Attempt of the workflow run, from 1.
+     */
+    runAttempt: number;
+    /**
+     * ID of the workflow run on GitHub.
+     */
+    runId: string;
+    /**
+     * Minutes the run's jobs ran on Blaxel runners, from each job's start to its completion.
+     */
+    runnerMinutes: number;
+    /**
+     * When a runner picked the run's first job up.
+     */
+    startedAt?: string;
+    /**
+     * in_progress while any of its jobs runs or some finished and others wait, queued while all wait, completed once all finished.
+     */
+    status: 'queued' | 'in_progress' | 'completed';
+    /**
+     * Name of the workflow.
+     */
+    workflowName: string;
+};
+
+/**
+ * GitHub Actions workflow runs of the workspace whose jobs asked for Blaxel runners, over a window of days, newest first. Each run holds only its jobs that asked for a Blaxel runner.
+ */
+export type GithubRunnerRunList = {
+    /**
+     * The workflow runs, newest first, at most 100.
+     */
+    data: Array<GithubRunnerRun>;
+    /**
+     * Number of days of the window.
+     */
+    days: number;
+    /**
+     * Repositories of the window's jobs, sorted. At most 100.
+     */
+    repositories?: Array<string>;
+    /**
+     * True when the window holds more runs than returned. The newest are returned.
+     */
+    truncated: boolean;
+    /**
+     * Workflow names of the window's jobs, sorted. At most 100.
+     */
+    workflows?: Array<string>;
+};
+
+/**
+ * A runner sandbox of the workspace and the GitHub jobs it ran in a window of days.
+ */
+export type GithubRunnerSandbox = {
+    currentJob?: GithubRunnerCurrentJob;
+    /**
+     * Jobs the sandbox ran in the window.
+     */
+    jobs: number;
+    /**
+     * The runs-on label the sandbox serves.
+     */
+    label: string;
+    /**
+     * When the sandbox last started a job.
+     */
+    lastJobAt: string;
+    /**
+     * Memory in MB the sandbox gets.
+     */
+    memoryMb: number;
+    /**
+     * Repository the sandbox runs jobs of, as owner/name.
+     */
+    repository: string;
+    /**
+     * Runner named by the label.
+     */
+    runner: string;
+    /**
+     * Name of the sandbox in the workspace.
+     */
+    sandbox: string;
+    /**
+     * vCPUs the sandbox gets.
+     */
+    vcpu: number;
+};
+
+/**
+ * Runner sandboxes that ran a GitHub job in a window of days, most recent first.
+ */
+export type GithubRunnerSandboxList = {
+    /**
+     * The runner sandboxes.
+     */
+    data: Array<GithubRunnerSandbox>;
+    /**
+     * runs-on labels of the window's jobs, sorted. At most 100.
+     */
+    labels?: Array<string>;
+    /**
+     * Repositories that ran jobs on Blaxel runners in the window, sorted, including those whose sandboxes are gone. At most 100.
+     */
+    repositories?: Array<string>;
+    /**
+     * Workflow names of the window's jobs, sorted. At most 100.
+     */
+    workflows?: Array<string>;
+};
+
+/**
+ * What the workspace needs to connect GitHub App installations to Blaxel runners.
+ */
+export type GithubRunnerSetup = {
+    /**
+     * True when the caller connected a GitHub account to Blaxel.
+     */
+    githubAccountConnected: boolean;
+    /**
+     * Page on GitHub that installs the Blaxel GitHub App.
+     */
+    installUrl: string;
+    /**
+     * Installations of the Blaxel GitHub App the caller's GitHub account can see, at most 100. Empty when no GitHub account is connected.
+     */
+    installations: Array<GithubRunnerSetupInstallation>;
+    /**
+     * The label sizes, 1, 2, 4 and 8, with the vCPUs and memory a runner of each size gets in this workspace.
+     */
+    labelSizes: Array<GithubRunnerLabelSize>;
+    /**
+     * URL that starts connecting a GitHub account to Blaxel. Append &final_uri= and a path of the console to come back to it.
+     */
+    linkGithubUrl: string;
+};
+
+/**
+ * An installation of the Blaxel GitHub App the caller's GitHub account can see.
+ */
+export type GithubRunnerSetupInstallation = {
+    /**
+     * Login of the GitHub account the app is installed on.
+     */
+    account: string;
+    /**
+     * Type of the GitHub account.
+     */
+    accountType: 'User' | 'Organization';
+    /**
+     * Avatar of the GitHub account.
+     */
+    avatarUrl: string;
+    /**
+     * True when the installation is connected to a workspace the caller is not a member of.
+     */
+    connectedElsewhere?: boolean;
+    /**
+     * Workspace the installation is connected to, when the caller is a member of it. Disconnect it there before connecting it to the current workspace.
+     */
+    connectedWorkspace?: string;
+    /**
+     * Settings page of the installation on GitHub.
+     */
+    htmlUrl: string;
+    /**
+     * ID of the installation.
+     */
+    installationId: string;
+    /**
+     * Whether the installation covers all the account's repositories or selected ones.
+     */
+    repositorySelection: 'all' | 'selected';
+};
+
+/**
+ * A job of a workflow, with its average duration over an analytics window.
+ */
+export type GithubRunnerSlowJob = {
+    /**
+     * Average seconds from the job's start to its completion.
+     */
+    averageDurationSeconds: number;
+    /**
+     * Name of the job in the workflow.
+     */
+    jobName: string;
+    /**
+     * Repository, as owner/name.
+     */
+    repository: string;
+    /**
+     * Completed runs of the job that started.
+     */
+    runs: number;
+    /**
+     * Name of the workflow.
+     */
+    workflowName: string;
 };
 
 /**
@@ -4070,6 +4820,10 @@ export type SandboxForkRequest = {
      * Traffic percentage for canary deployment (0-100). When set on an existing target, creates a new revision with this traffic percentage.
      */
     traffic?: number;
+    /**
+     * Volumes the fork has, written like a sandbox's spec.volumes. When omitted, the fork is an exact copy of its source and gets a copy of every ephemeral volume. When set, the fork gets a copy of only the ephemeral volumes listed, and an empty list keeps none; a volume left out is empty in the fork, its mount path a plain directory of its root filesystem. Each entry names a volume of the source (a running sandbox, or the snapshot the fork is made from); mountPath and sizeMb may be omitted and, when given, must be the source's. Persistent volumes always follow the source. Only valid when targetType is sandbox.
+     */
+    volumes?: Array<VolumeAttachment>;
 };
 
 /**
@@ -7053,6 +7807,488 @@ export type ListFunctionRevisionsResponses = {
 };
 
 export type ListFunctionRevisionsResponse = ListFunctionRevisionsResponses[keyof ListFunctionRevisionsResponses];
+
+export type GetGithubRunnerAnalyticsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Number of days of the window, today included.
+         */
+        days?: number;
+        /**
+         * Repository to count, as owner/name, case-insensitive.
+         */
+        repository?: string;
+        /**
+         * runs-on label to count, case-insensitive, such as blaxel-ci-4. A value that is not a label is ignored.
+         */
+        label?: string;
+        /**
+         * Workflow name to count, exactly as GitHub shows it. Values over 256 characters are ignored.
+         */
+        workflow?: string;
+    };
+    url: '/github/runners/analytics';
+};
+
+export type GetGithubRunnerAnalyticsErrors = {
+    /**
+     * Bad request - days is not between 1 and 30, or repository is not owner/name
+     */
+    400: _Error;
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions
+     */
+    403: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type GetGithubRunnerAnalyticsError = GetGithubRunnerAnalyticsErrors[keyof GetGithubRunnerAnalyticsErrors];
+
+export type GetGithubRunnerAnalyticsResponses = {
+    /**
+     * successful operation
+     */
+    200: GithubRunnerAnalytics;
+};
+
+export type GetGithubRunnerAnalyticsResponse = GetGithubRunnerAnalyticsResponses[keyof GetGithubRunnerAnalyticsResponses];
+
+export type ListGithubRunnerInstallationsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/github/runners/installations';
+};
+
+export type ListGithubRunnerInstallationsErrors = {
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions
+     */
+    403: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type ListGithubRunnerInstallationsError = ListGithubRunnerInstallationsErrors[keyof ListGithubRunnerInstallationsErrors];
+
+export type ListGithubRunnerInstallationsResponses = {
+    /**
+     * successful operation
+     */
+    200: GithubRunnerBindings;
+};
+
+export type ListGithubRunnerInstallationsResponse = ListGithubRunnerInstallationsResponses[keyof ListGithubRunnerInstallationsResponses];
+
+export type DisconnectGithubRunnerInstallationData = {
+    body?: never;
+    path: {
+        /**
+         * ID of the GitHub App installation, as in the URL of its settings page on GitHub.
+         */
+        installationId: string;
+    };
+    query?: never;
+    url: '/github/runners/installations/{installationId}';
+};
+
+export type DisconnectGithubRunnerInstallationErrors = {
+    /**
+     * Bad request - Invalid installation ID
+     */
+    400: _Error;
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Only workspace admins can disconnect an installation
+     */
+    403: _Error;
+    /**
+     * Not found - The installation is not connected to this workspace
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type DisconnectGithubRunnerInstallationError = DisconnectGithubRunnerInstallationErrors[keyof DisconnectGithubRunnerInstallationErrors];
+
+export type DisconnectGithubRunnerInstallationResponses = {
+    /**
+     * successful operation
+     */
+    200: GithubRunnerBinding;
+};
+
+export type DisconnectGithubRunnerInstallationResponse = DisconnectGithubRunnerInstallationResponses[keyof DisconnectGithubRunnerInstallationResponses];
+
+export type ConnectGithubRunnerInstallationData = {
+    body?: never;
+    path: {
+        /**
+         * ID of the GitHub App installation, as in the URL of its settings page on GitHub.
+         */
+        installationId: string;
+    };
+    query?: never;
+    url: '/github/runners/installations/{installationId}';
+};
+
+export type ConnectGithubRunnerInstallationErrors = {
+    /**
+     * Bad request - Invalid installation ID, or no GitHub account connected
+     */
+    400: _Error;
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Not a workspace admin, or the GitHub account does not control the installation
+     */
+    403: _Error;
+    /**
+     * Not found - The GitHub account has no access to this installation
+     */
+    404: _Error;
+    /**
+     * Conflict - The installation or the workspace changed while connecting, try again
+     */
+    409: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+    /**
+     * Bad gateway - GitHub could not be reached
+     */
+    502: _Error;
+    /**
+     * Service unavailable - The GitHub integration is not available, or the workspace could not be confirmed
+     */
+    503: _Error;
+};
+
+export type ConnectGithubRunnerInstallationError = ConnectGithubRunnerInstallationErrors[keyof ConnectGithubRunnerInstallationErrors];
+
+export type ConnectGithubRunnerInstallationResponses = {
+    /**
+     * successful operation
+     */
+    200: GithubRunnerBinding;
+};
+
+export type ConnectGithubRunnerInstallationResponse = ConnectGithubRunnerInstallationResponses[keyof ConnectGithubRunnerInstallationResponses];
+
+export type ListGithubRunnerJobsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Comma-separated statuses to filter on, among queued, in_progress and completed. skipped on its own lists the completed jobs that never ran (skipped or neutral). Unknown values are ignored; a value with no known status is rejected with a 400.
+         */
+        status?: string;
+        /**
+         * Repository to filter on, as owner/name, case-insensitive.
+         */
+        repository?: string;
+        /**
+         * runs-on label to filter on, case-insensitive, such as blaxel-ci-4. A value that is not a label is ignored.
+         */
+        label?: string;
+        /**
+         * Workflow name to filter on, exactly as GitHub shows it. Values over 256 characters are ignored.
+         */
+        workflow?: string;
+        /**
+         * Case-insensitive substring of the job name, workflow name, repository or branch. Queries shorter than 2 characters are ignored.
+         */
+        q?: string;
+        /**
+         * When true, leaves out the completed jobs that never ran (skipped or neutral). Queued and in-progress jobs are still listed. Ignored when status is skipped.
+         */
+        hideSkipped?: boolean;
+    };
+    url: '/github/runners/jobs';
+};
+
+export type ListGithubRunnerJobsErrors = {
+    /**
+     * Bad request - Invalid filter or cursor
+     */
+    400: _Error;
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions
+     */
+    403: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type ListGithubRunnerJobsError = ListGithubRunnerJobsErrors[keyof ListGithubRunnerJobsErrors];
+
+export type ListGithubRunnerJobsResponses = {
+    /**
+     * successful operation
+     */
+    200: GithubRunnerJobList;
+};
+
+export type ListGithubRunnerJobsResponse = ListGithubRunnerJobsResponses[keyof ListGithubRunnerJobsResponses];
+
+export type GetGithubRunnerJobData = {
+    body?: never;
+    path: {
+        /**
+         * ID of the job on GitHub.
+         */
+        jobId: string;
+    };
+    query?: never;
+    url: '/github/runners/jobs/{jobId}';
+};
+
+export type GetGithubRunnerJobErrors = {
+    /**
+     * Bad request - Invalid job ID
+     */
+    400: _Error;
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions
+     */
+    403: _Error;
+    /**
+     * Not found - The job is not in this workspace
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type GetGithubRunnerJobError = GetGithubRunnerJobErrors[keyof GetGithubRunnerJobErrors];
+
+export type GetGithubRunnerJobResponses = {
+    /**
+     * successful operation
+     */
+    200: GithubRunnerJob;
+};
+
+export type GetGithubRunnerJobResponse = GetGithubRunnerJobResponses[keyof GetGithubRunnerJobResponses];
+
+export type GetGithubRunnerJobLogData = {
+    body?: never;
+    path: {
+        /**
+         * ID of the job on GitHub.
+         */
+        jobId: string;
+    };
+    query?: never;
+    url: '/github/runners/jobs/{jobId}/log';
+};
+
+export type GetGithubRunnerJobLogErrors = {
+    /**
+     * Bad request - Invalid job ID
+     */
+    400: _Error;
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions
+     */
+    403: _Error;
+    /**
+     * Not found - The job is not in this workspace
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type GetGithubRunnerJobLogError = GetGithubRunnerJobLogErrors[keyof GetGithubRunnerJobLogErrors];
+
+export type GetGithubRunnerJobLogResponses = {
+    /**
+     * successful operation
+     */
+    200: GithubRunnerJobLog;
+};
+
+export type GetGithubRunnerJobLogResponse = GetGithubRunnerJobLogResponses[keyof GetGithubRunnerJobLogResponses];
+
+export type ListGithubRunnerRunsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Number of days to look back.
+         */
+        days?: number;
+        /**
+         * Repository of the runs, as owner/name, case-insensitive.
+         */
+        repository?: string;
+        /**
+         * Workflow name of the runs, exactly as GitHub shows it. Values over 256 characters are ignored.
+         */
+        workflow?: string;
+    };
+    url: '/github/runners/runs';
+};
+
+export type ListGithubRunnerRunsErrors = {
+    /**
+     * Bad request - days is not between 1 and 30, or repository is not owner/name
+     */
+    400: _Error;
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions
+     */
+    403: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type ListGithubRunnerRunsError = ListGithubRunnerRunsErrors[keyof ListGithubRunnerRunsErrors];
+
+export type ListGithubRunnerRunsResponses = {
+    /**
+     * successful operation
+     */
+    200: GithubRunnerRunList;
+};
+
+export type ListGithubRunnerRunsResponse = ListGithubRunnerRunsResponses[keyof ListGithubRunnerRunsResponses];
+
+export type ListGithubRunnerSandboxesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Number of days to look back.
+         */
+        days?: number;
+    };
+    url: '/github/runners/sandboxes';
+};
+
+export type ListGithubRunnerSandboxesErrors = {
+    /**
+     * Bad request - days is not between 1 and 30
+     */
+    400: _Error;
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions
+     */
+    403: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type ListGithubRunnerSandboxesError = ListGithubRunnerSandboxesErrors[keyof ListGithubRunnerSandboxesErrors];
+
+export type ListGithubRunnerSandboxesResponses = {
+    /**
+     * successful operation
+     */
+    200: GithubRunnerSandboxList;
+};
+
+export type ListGithubRunnerSandboxesResponse = ListGithubRunnerSandboxesResponses[keyof ListGithubRunnerSandboxesResponses];
+
+export type GetGithubRunnerSetupData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/github/runners/setup';
+};
+
+export type GetGithubRunnerSetupErrors = {
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions
+     */
+    403: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+    /**
+     * Bad gateway - GitHub could not be read
+     */
+    502: _Error;
+};
+
+export type GetGithubRunnerSetupError = GetGithubRunnerSetupErrors[keyof GetGithubRunnerSetupErrors];
+
+export type GetGithubRunnerSetupResponses = {
+    /**
+     * successful operation
+     */
+    200: GithubRunnerSetup;
+};
+
+export type GetGithubRunnerSetupResponse = GetGithubRunnerSetupResponses[keyof GetGithubRunnerSetupResponses];
 
 export type CleanupImagesData = {
     body?: never;
