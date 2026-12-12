@@ -378,16 +378,16 @@ describe("SandboxInstance.create on a limit or an edge block", () => {
     );
   });
 
-  it("says a 429 CLUSTER_RATE_LIMIT_EXCEEDED is the region's limit and retryable without a body signal", async () => {
-    const body = { error_code: "CLUSTER_RATE_LIMIT_EXCEEDED", code: 429, message: "Too many operations are in progress in this region.", status_code: 429 };
+  it("says a 429 REGION_RATE_LIMIT_EXCEEDED is the region's limit and retryable without a body signal", async () => {
+    const body = { error_code: "REGION_RATE_LIMIT_EXCEEDED", code: 429, message: "Too many operations are in progress in this region.", status_code: 429 };
     mockedCreate.mockResolvedValueOnce(rejected(429, body, { "Retry-After": "5" }));
 
     const error = await SandboxInstance.create({ name: "agent-errors" }).catch((e: unknown) => e);
 
     expect(mockedCreate).toHaveBeenCalledTimes(1);
-    expect(error).toMatchObject({ code: "CLUSTER_RATE_LIMIT_EXCEEDED", status: 429, retryable: true, retry_after: 5 });
+    expect(error).toMatchObject({ code: "REGION_RATE_LIMIT_EXCEEDED", status: 429, retryable: true, retry_after: 5 });
     expect((error as { message: string }).message).toBe(
-      "Too many operations are in progress in this region. (HTTP 429 CLUSTER_RATE_LIMIT_EXCEEDED: the region's creation rate limit was reached; retry after 5 s)",
+      "Too many operations are in progress in this region. (HTTP 429 REGION_RATE_LIMIT_EXCEEDED: the region's creation rate limit was reached; retry after 5 s)",
     );
   });
 

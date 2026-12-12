@@ -141,7 +141,7 @@ export type BlaxelControlPlaneErrorCode =
   | "ONLY_ONE_ALLOWED"
   // Limits that clear on their own: retryable.
   | "JOB_CAPACITY_EXCEEDED"
-  | "CLUSTER_RATE_LIMIT_EXCEEDED"
+  | "REGION_RATE_LIMIT_EXCEEDED"
   | "BUILD_QUEUE_FULL";
 
 /** Known backend codes, including the reserved POLICY_VIOLATION code. */
