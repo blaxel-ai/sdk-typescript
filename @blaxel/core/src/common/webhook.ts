@@ -176,7 +176,7 @@ export function verifyWebhookFromRequest(
  *   } catch {
  *     return res.status(401).end();
  *   }
- *   console.log(event.name, event.status, event.exitCode);
+ *   await onProcessExited(event.pid, event.status, event.exitCode); // your handler
  *   res.status(204).end();
  * });
  * ```
