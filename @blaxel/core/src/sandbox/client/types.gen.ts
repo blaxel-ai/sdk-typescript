@@ -419,14 +419,6 @@ export type ProcessLogs = {
 };
 
 export type ProcessRequest = {
-    /**
-     * Key the webhook is signed with (HMAC-SHA256, X-Blaxel-Signature header). At least 32 characters; required with callbackUrl. Never returned by the API.
-     */
-    callbackSecret?: string;
-    /**
-     * URL that receives a signed process.exited webhook when the process ends for good (not on auto-restart). Requires callbackSecret.
-     */
-    callbackUrl?: string;
     command: string;
     env?: {
         [key: string]: string;
@@ -455,6 +447,14 @@ export type ProcessRequest = {
      * Working directory of the command. Created with its missing parents when it does not exist, like `docker run -w`, as the user the command runs as. A path that exists but is not a directory, or that this user may not create, fails with 422.
      */
     workingDir?: string;
+    /**
+     * Key the webhook is signed with (HMAC-SHA256, X-Blaxel-Signature header). At least 32 characters; required with callbackUrl. Never returned by the API.
+     */
+    callbackSecret?: string;
+    /**
+     * URL that receives a signed process.exited webhook when the process ends for good (not on auto-restart). Requires callbackSecret.
+     */
+    callbackUrl?: string;
 };
 
 export type ProcessResponse = {
