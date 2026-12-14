@@ -1,3 +1,4 @@
+import type { ProcessExitedEvent } from '../sandbox/client/types.gen.js';
 import { crypto } from './node.js';
 
 /**
@@ -155,3 +156,52 @@ export function verifyWebhookFromRequest(
   });
 }
 
+
+/**
+ * Verify and parse the `process.exited` webhook a sandbox sends to the
+ * `callbackUrl` given to `sandbox.process.exec()`.
+ *
+ * Checks the `X-Blaxel-Signature` HMAC on the raw body, then rejects an event
+ * whose signed `timestamp` is more than `maxAge` seconds away from now, so a
+ * captured webhook cannot be replayed later.
+ *
+ * @example
+ * ```typescript
+ * import { verifyProcessExitedWebhook } from '@blaxel/core';
+ *
+ * app.post('/hooks/process', express.text({ type: 'application/json' }), (req, res) => {
+ *   let event;
+ *   try {
+ *     event = verifyProcessExitedWebhook(req, process.env.CALLBACK_SECRET!);
+ *   } catch {
+ *     return res.status(401).end();
+ *   }
+ *   await onProcessExited(event.pid, event.status, event.exitCode); // your handler
+ *   res.status(204).end();
+ * });
+ * ```
+ *
+ * @param request - Raw body (string, before any JSON parsing) and headers
+ * @param secret - The `callbackSecret` passed to `exec()`
+ * @param maxAge - Maximum age of the event in seconds (default: 300)
+ * @returns The typed event
+ * @throws Error when the signature, timestamp or event type is invalid
+ */
+export function verifyProcessExitedWebhook(
+  request: { body: string; headers: Record<string, string | string[] | undefined> },
+  secret: string,
+  maxAge = 300
+): ProcessExitedEvent {
+  if (!verifyWebhookFromRequest(request, secret, maxAge)) {
+    throw new Error('Invalid process.exited webhook signature');
+  }
+  const event = JSON.parse(request.body) as ProcessExitedEvent;
+  if (event?.type !== 'process.exited') {
+    throw new Error('Not a process.exited webhook');
+  }
+  // The timestamp header is not covered by the signature; the body's copy is.
+  if (typeof event.timestamp !== 'number' || Math.abs(Date.now() / 1000 - event.timestamp) > maxAge) {
+    throw new Error('Expired process.exited webhook');
+  }
+  return event;
+}
