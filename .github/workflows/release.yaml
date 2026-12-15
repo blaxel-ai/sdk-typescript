@@ -16,17 +16,17 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ github.ref_type == 'tag' && 'production' || (github.ref_name == 'main' && 'staging' || 'development') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         name: Checkout
         with:
           fetch-tags: true
           fetch-depth: 0
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@v2.2.0
       - name: Install Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.4.0
         with:
-          node-version: 23
+          node-version: 24
           registry-url: "https://registry.npmjs.org"
       - name: Set version
         run: |
@@ -55,6 +55,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
         run: |
           bun install
           bun run build

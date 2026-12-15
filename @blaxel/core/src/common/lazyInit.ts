@@ -1,5 +1,7 @@
 import { client } from "../client/client.gen.js";
 import { client as clientSandbox } from "../sandbox/client/client.gen.js";
+import { controlPlaneFetch } from "./controlPlaneFetch.js";
+import { trackSDKInstalled } from "./posthog.js";
 import { initSentry } from "./sentry.js";
 import { settings } from "./settings.js";
 
@@ -14,8 +16,8 @@ let autoloaded = false;
  *     populates `BL_ENV` if the user has a dev workspace configured).
  *   - Re-apply the control-plane and sandbox clients' `baseUrl` so they
  *     target the now-env-aware endpoint.
- *   - Initialize the lightweight Sentry client (registers
- *     `uncaughtExceptionMonitor` and patches `console.error` in Node).
+ *   - Initialize the lightweight Sentry client (registers a composable
+ *     `uncaughtExceptionMonitor` handler in Node).
  *   - Pre-warm the edge H2 connection pool for `settings.region`.
  *
  * These used to run at module load, but that meant `import "@blaxel/core"`
@@ -36,11 +38,18 @@ export function ensureAutoloaded(): void {
   // Keep the clients' baseUrl in sync with the now-resolved env. Without
   // this, the module-load `client.setConfig({ baseUrl })` would be stuck on
   // the prod default for users who rely on `config.yaml` (no env vars).
-  client.setConfig({ baseUrl: settings.baseUrl });
+  client.setConfig({ baseUrl: settings.baseUrl, fetch: controlPlaneFetch });
   clientSandbox.setConfig({ baseUrl: settings.baseUrl });
 
   // Initialize Sentry for SDK error tracking.
   initSentry();
+
+  // Track SDK installation (fires once per new version).
+  try {
+    trackSDKInstalled();
+  } catch {
+    // Silently ignore - telemetry should never break the SDK
+  }
 
   // Background H2 connection warming (Node.js only)
   const isNode = typeof process !== "undefined" && process.versions != null && process.versions.node != null;
@@ -50,9 +59,9 @@ export function ensureAutoloaded(): void {
   if (isNode && !isBrowser && !settings.disableH2) {
     try {
       // Pre-warm edge H2 for the configured region so the first
-      // SandboxInstance.create() gets an instant session via the pool.
-      // The control-plane client (api.blaxel.ai) stays on regular fetch
-      // which already benefits from undici's built-in connection pooling.
+      // SandboxInstance.create() gets an instant data-plane session via the
+      // pool. Control-plane H2 is intentionally not warmed; its cold burst
+      // relies on pool deduplication instead.
       const region = settings.region;
       if (region) {
         import("./h2pool.js").then(({ h2Pool }) => {

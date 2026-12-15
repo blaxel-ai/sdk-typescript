@@ -14,7 +14,7 @@
 		"build:fix-esm": "node fix-esm-imports.js",
 		"build:esm-package": "echo '{\"type\":\"module\"}' > dist/esm/package.json",
 		"build:browser": "node fix-browser-imports.js",
-		"build:replace-imports": "node -e \"const fs=require('fs'),{execSync}=require('child_process'),pkg=require('./package.json');let commit='unknown';try{commit=execSync('git rev-parse HEAD',{encoding:'utf8'}).trim()}catch(e){console.log('⚠️  Could not get commit:',e.message)}const sentryDsn=process.env.SENTRY_DSN||'';const paths=['dist/cjs/common/settings.js','dist/esm/common/settings.js','dist/cjs-browser/common/settings.js','dist/esm-browser/common/settings.js'];paths.forEach(p=>{if(fs.existsSync(p)){let c=fs.readFileSync(p,'utf8');c=c.replace(/__BUILD_VERSION__/g,pkg.version);c=c.replace(/__BUILD_COMMIT__/g,commit);c=c.replace(/__BUILD_SENTRY_DSN__/g,sentryDsn);fs.writeFileSync(p,c);console.log('✅ Injected build info in',p,'(v'+pkg.version+', commit:'+commit.substring(0,7)+')');}});\"",
+		"build:replace-imports": "node -e \"const fs=require('fs'),{execSync}=require('child_process'),pkg=require('./package.json');let commit='unknown';try{commit=execSync('git rev-parse HEAD',{encoding:'utf8'}).trim()}catch(e){console.log('⚠️  Could not get commit:',e.message)}const sentryDsn=process.env.SENTRY_DSN||'';const posthogKey=process.env.POSTHOG_KEY||'';const settingsPaths=['dist/cjs/common/settings.js','dist/esm/common/settings.js','dist/cjs-browser/common/settings.js','dist/esm-browser/common/settings.js'];settingsPaths.forEach(p=>{if(fs.existsSync(p)){let c=fs.readFileSync(p,'utf8');c=c.replace(/__BUILD_VERSION__/g,pkg.version);c=c.replace(/__BUILD_COMMIT__/g,commit);c=c.replace(/__BUILD_SENTRY_DSN__/g,sentryDsn);fs.writeFileSync(p,c);console.log('✅ Injected build info in',p,'(v'+pkg.version+', commit:'+commit.substring(0,7)+')');}});const posthogPaths=['dist/cjs/common/posthog.js','dist/esm/common/posthog.js','dist/cjs-browser/common/posthog.js','dist/esm-browser/common/posthog.js'];posthogPaths.forEach(p=>{if(fs.existsSync(p)){let c=fs.readFileSync(p,'utf8');c=c.replace(/__BUILD_POSTHOG_KEY__/g,posthogKey);fs.writeFileSync(p,c);console.log('✅ Injected PostHog key in',p);}});\"",
 		"test": "vitest --run",
 		"test:watch": "vitest --watch"
 	},
@@ -69,14 +69,14 @@
 		"archiver": "^7.0.1",
 		"axios": "^1.9.0",
 		"dockerfile-ast": "^0.7.1",
-		"dotenv": "^16.5.0",
+		"dotenv": "^17.4.2",
 		"form-data": "^4.0.2",
 		"jwt-decode": "^4.0.0",
-		"toml": "^3.0.0",
+		"smol-toml": "^1.8.0",
 		"uuid": "^11.1.0",
 		"ws": "^8.18.2",
 		"yaml": "^2.7.1",
-		"zod": "^3.24.3"
+		"zod": "^4.6.6"
 	},
 	"devDependencies": {
 		"@eslint/js": "^9.26.0",
@@ -87,7 +87,7 @@
 		"jsdom": "^26.1.0",
 		"typescript": "^5.0.0",
 		"typescript-eslint": "^8.31.1",
-		"vite": "^5.2.0",
-		"vitest": "^1.5.0"
+		"vite": "^6.4.3",
+		"vitest": "^4.1.10"
 	}
 }

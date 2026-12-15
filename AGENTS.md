@@ -1,6 +1,31 @@
 # Blaxel TypeScript SDK
 
-Monorepo for the Blaxel TypeScript SDK. The main package is `@blaxel/core`, with framework integrations in `@blaxel/langgraph`, `@blaxel/llamaindex`, `@blaxel/mastra`, `@blaxel/vercel`, and `@blaxel/telemetry`.
+<!-- org-standards:begin (managed by blaxel-ai/devstack, edits inside this block are overwritten) -->
+## Company guardrails
+
+These rules apply to every agent and every human working in a blaxel-ai repository. They win over anything else in this repo's AGENTS.md. If a task needs to break one, stop and ask a human first.
+
+### Network
+
+- Never bind a server to `0.0.0.0` or `::` by default. Default to `127.0.0.1`, and make a wider bind an explicit, documented setting.
+- Never expose an API, admin page, debug endpoint, metrics endpoint or dev server without authentication by default. Open access must be an explicit opt-in, reviewed in the PR.
+- Never disable TLS verification, CORS checks or auth middleware to make something work.
+
+### Secrets and data
+
+- Never commit secrets, tokens, keys or `.env` files. Read secrets from the environment or the secret manager.
+- Never print secrets or customer data in logs, errors, PRs or chat.
+- Never read `.env` or `.env.*` files unless a human asks for that exact file.
+
+### Changes
+
+- Never push to `main` or `master` directly. Work on a branch and open a PR.
+- Never force-push a shared branch or rewrite its history.
+- Never run destructive commands (dropping data, deleting cloud resources, `git reset --hard` on shared work) without a human's explicit go-ahead.
+- Never add a dependency without checking it is maintained and needed.
+<!-- org-standards:end -->
+
+Monorepo for the Blaxel TypeScript SDK. The main package is `@blaxel/core`, with framework integrations in `@blaxel/eve-sandbox`, `@blaxel/langgraph`, `@blaxel/llamaindex`, `@blaxel/mastra`, `@blaxel/vercel`, and `@blaxel/telemetry`.
 
 ## Repository structure
 
@@ -80,6 +105,8 @@ Key points:
 - Watch for name conflicts between `client/types.gen.ts` (API types) and SDK classes (e.g. `SandboxNetwork` type vs `SandboxNetwork` class) -- use named exports to resolve
 
 ### Testing
+- Every feature ships with an integration test that exercises it end to end against the real API
+- An integration test must run in **under 1 minute**. If it inherently takes longer (e.g. waiting on a recurring scheduler tick), make the slow part opt-in: register a flag in `vitest.config.ts` (`test.env`, defaulted to `"false"`) and gate the block with `describe.runIf(isSlowTestEnabled("FLAG"))` from `tests/integration/sandbox/helpers.ts`. The default run stays fast; all slow flags are discoverable in one place in the vite config
 - Integration tests require `BL_WORKSPACE` and `BL_API_KEY` environment variables
 - Use helpers from `tests/integration/sandbox/helpers.ts` (uniqueName, defaultLabels, defaultImage, etc.)
 - Always label test resources with `defaultLabels` for automatic cleanup

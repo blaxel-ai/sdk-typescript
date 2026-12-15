@@ -1,21 +1,23 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodeInterpreter, SandboxInstance } from "@blaxel/core";
+import type { SandboxConfiguration } from "@blaxel/core";
 
-const conflict = () => Object.assign(new Error("already exists"), { code: 409 });
+const conflict = () =>
+  Object.assign(new Error("already exists"), { code: "SANDBOX_ALREADY_EXISTS", status_code: 409 });
 
 const sandbox = (name: string, status: string) =>
   new SandboxInstance({
     metadata: { name },
     spec: {},
     status,
-  } as any);
+  } as unknown as SandboxConfiguration);
 
-describe("SandboxInstance.createIfNotExists retry handling", () => {
+describe("SandboxInstance.createIfNotExists", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("uses the server-side createIfNotExist parameter first", async () => {
+  it("delegates to a single create with the server-side createIfNotExist parameter", async () => {
     const existing = sandbox("existing", "DEPLOYED");
     const create = vi.spyOn(SandboxInstance, "create").mockResolvedValueOnce(existing);
     const get = vi.spyOn(SandboxInstance, "get");
@@ -24,6 +26,7 @@ describe("SandboxInstance.createIfNotExists retry handling", () => {
       SandboxInstance.createIfNotExists({ name: "existing" }),
     ).resolves.toBe(existing);
 
+    expect(create).toHaveBeenCalledTimes(1);
     expect(create).toHaveBeenCalledWith(
       { name: "existing" },
       { createIfNotExist: true },
@@ -31,71 +34,26 @@ describe("SandboxInstance.createIfNotExists retry handling", () => {
     expect(get).not.toHaveBeenCalled();
   });
 
-  it("returns the existing reusable sandbox after a create conflict", async () => {
-    const existing = sandbox("existing", "DEPLOYED");
-    const create = vi.spyOn(SandboxInstance, "create").mockRejectedValueOnce(conflict());
-    vi.spyOn(SandboxInstance, "get").mockResolvedValueOnce(existing);
+  it("surfaces a 409 from the control plane as is instead of polling and retrying", async () => {
+    const create = vi.spyOn(SandboxInstance, "create").mockRejectedValue(conflict());
+    const get = vi.spyOn(SandboxInstance, "get");
 
     await expect(
-      SandboxInstance.createIfNotExists({ name: "existing" }),
-    ).resolves.toBe(existing);
-    expect(create).toHaveBeenCalledWith(
-      { name: "existing" },
-      { createIfNotExist: true },
-    );
+      SandboxInstance.createIfNotExists({ name: "taken" }),
+    ).rejects.toMatchObject({ code: "SANDBOX_ALREADY_EXISTS", status_code: 409 });
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(get).not.toHaveBeenCalled();
   });
 
-  it.each([
-    "FAILED",
-    "TERMINATED",
-    "TERMINATING",
-    "DELETING",
-    "DEACTIVATING",
-  ])("retries creation when the conflicting sandbox is %s", async (status) => {
-    const replacement = sandbox("stale", "DEPLOYED");
-    const create = vi.spyOn(SandboxInstance, "create");
-    create.mockRejectedValueOnce(conflict());
-    create.mockResolvedValueOnce(replacement);
-    vi.spyOn(SandboxInstance, "get").mockResolvedValueOnce(sandbox("stale", status));
-
-    await expect(
-      SandboxInstance.createIfNotExists({ name: "stale" }),
-    ).resolves.toBe(replacement);
-    expect(create).toHaveBeenCalledTimes(2);
-    expect(create).toHaveBeenNthCalledWith(
-      1,
-      { name: "stale" },
-      { createIfNotExist: true },
+  it("propagates other create errors", async () => {
+    vi.spyOn(SandboxInstance, "create").mockRejectedValueOnce(
+      Object.assign(new Error("internal error"), { code: 500 }),
     );
-    expect(create).toHaveBeenNthCalledWith(
-      2,
-      { name: "stale" },
-      { createIfNotExist: true },
-    );
-  });
-
-  it("handles a recreate race after first seeing a terminated sandbox", async () => {
-    const winner = sandbox("race", "DEPLOYED");
-    const create = vi.spyOn(SandboxInstance, "create");
-    create.mockRejectedValueOnce(conflict());
-    create.mockRejectedValueOnce(conflict());
-    vi.spyOn(SandboxInstance, "get")
-      .mockResolvedValueOnce(sandbox("race", "TERMINATED"))
-      .mockResolvedValueOnce(winner);
 
     await expect(
-      SandboxInstance.createIfNotExists({ name: "race" }),
-    ).resolves.toBe(winner);
-    expect(create).toHaveBeenCalledTimes(2);
-  });
-
-  it("stops after the bounded attempt budget when only stale sandboxes are seen", async () => {
-    vi.spyOn(SandboxInstance, "create").mockRejectedValue(conflict());
-    vi.spyOn(SandboxInstance, "get").mockResolvedValue(sandbox("stuck", "TERMINATED"));
-
-    await expect(
-      SandboxInstance.createIfNotExists({ name: "stuck" }),
-    ).rejects.toThrow("Unable to create sandbox after 3 attempts.");
+      SandboxInstance.createIfNotExists({ name: "broken" }),
+    ).rejects.toThrow("internal error");
   });
 
   it("forwards createIfNotExist through CodeInterpreter.create", async () => {

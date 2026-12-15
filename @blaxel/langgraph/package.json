@@ -7,6 +7,7 @@
 	"homepage": "https://blaxel.ai",
 	"scripts": {
 		"lint": "eslint src/",
+		"test": "vitest --run",
 		"dev": "tsc --watch",
 		"build": "npm run build:cjs && npm run build:esm && npm run build:fix-esm && npm run build:esm-package",
 		"build:cjs": "NODE_OPTIONS='--max-old-space-size=8192' tsc -p tsconfig.cjs.json",
@@ -53,21 +54,22 @@
 		"@google/generative-ai": "^0.24.1",
 		"@langchain/anthropic": "^1.1.1",
 		"@langchain/cohere": "^1.0.0",
-		"@langchain/core": "^1.0.6",
-		"@langchain/deepseek": "^1.0.1",
+		"@langchain/core": "^1.2.5",
+		"@langchain/deepseek": "1.0.10",
 		"@langchain/google-genai": "^1.0.3",
-		"@langchain/openai": "^1.1.2",
+		"@langchain/openai": "1.5.6",
 		"@opentelemetry/instrumentation": "^0.200.0",
 		"@traceloop/instrumentation-langchain": "^0.20.0",
 		"cohere-ai": "7.19.0",
 		"langchain": "^1.0.6",
-		"zod": "^3.24.3",
+		"zod": "^4.6.6",
 		"zod-to-json-schema": "^3.24.5"
 	},
 	"devDependencies": {
 		"@eslint/js": "^9.26.0",
 		"eslint": "^9.27.0",
 		"typescript": "^5.0.0",
-		"typescript-eslint": "^8.31.1"
+		"typescript-eslint": "^8.31.1",
+		"vitest": "^4.1.10"
 	}
 }

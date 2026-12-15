@@ -21,6 +21,28 @@ export type AgentWritable = {
 };
 
 /**
+ * Cursor-paginated list of agents. Returned starting with API version 2026-04-28; older API versions return a bare array of agents instead.
+ */
+export type AgentList = {
+    /**
+     * Page of agents.
+     */
+    data?: Array<Agent>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of agents. Returned starting with API version 2026-04-28; older API versions return a bare array of agents instead.
+ */
+export type AgentListWritable = {
+    /**
+     * Page of agents.
+     */
+    data?: Array<AgentWritable>;
+    meta?: PaginationMeta;
+};
+
+/**
  * Runtime configuration defining how the AI agent is deployed and scaled globally
  */
 export type AgentRuntime = {
@@ -91,7 +113,7 @@ export type AgentSpecWritable = {
      * Region where the agent should be deployed (e.g. us-pdx-1, eu-lon-1). Required when volumes are attached.
      */
     region?: string;
-    repository?: Repository;
+    repository?: RepositoryWritable;
     revision?: RevisionConfiguration;
     runtime?: AgentRuntime;
     triggers?: TriggersWritable;
@@ -107,7 +129,7 @@ export type ApiKey = TimeFields & OwnerFields & {
      */
     readonly apiKey?: string;
     /**
-     * Duration until expiration. Supports formats like '30d' (30 days), '24h' (24 hours), '1w' (1 week). If not set, the API key never expires.
+     * Duration until expiration. Supports formats like '30d' (30 days), '24h' (24 hours), '1w' (1 week). Must be positive and at most 10 years. If not set, the API key never expires.
      */
     expires_in?: string;
     /**
@@ -133,7 +155,7 @@ export type ApiKey = TimeFields & OwnerFields & {
  */
 export type ApiKeyWritable = TimeFields & OwnerFields & {
     /**
-     * Duration until expiration. Supports formats like '30d' (30 days), '24h' (24 hours), '1w' (1 week). If not set, the API key never expires.
+     * Duration until expiration. Supports formats like '30d' (30 days), '24h' (24 hours), '1w' (1 week). Must be positive and at most 10 years. If not set, the API key never expires.
      */
     expires_in?: string;
     /**
@@ -144,6 +166,226 @@ export type ApiKeyWritable = TimeFields & OwnerFields & {
      * Subject type (user or service_account)
      */
     sub_type?: string;
+};
+
+/**
+ * A single application revision containing the deployed image and configuration
+ */
+export type AppRevision = {
+    /**
+     * When this revision was created
+     */
+    createdAt?: string;
+    /**
+     * Who created this revision
+     */
+    createdBy?: string;
+    /**
+     * Environment variables for this revision
+     */
+    envs?: Array<Env>;
+    /**
+     * Unique revision identifier
+     */
+    id?: string;
+    /**
+     * Container image for this revision (mandatory)
+     */
+    image: string;
+    /**
+     * Memory allocation in megabytes. Determines CPU allocation (CPU = memory / 2048).
+     */
+    memory?: number;
+    /**
+     * Port the application listens on for this revision (default uses spec-level port or 8080)
+     */
+    port?: number;
+    /**
+     * Snapshot ID this revision was forked from (optional, only set when created via fork)
+     */
+    snapshot?: string;
+};
+
+/**
+ * Routing configuration controlling which revision is active and canary traffic splitting
+ */
+export type AppRevisionConfiguration = {
+    /**
+     * Active revision id
+     */
+    active?: string;
+    /**
+     * Canary revision id
+     */
+    canary?: string;
+    /**
+     * Canary revision percent (0-100)
+     */
+    canaryPercent?: number;
+    /**
+     * Sticky session TTL in seconds (0 = disabled)
+     */
+    stickySessionTtl?: number;
+    /**
+     * Traffic percentage for deployment
+     */
+    traffic?: number;
+};
+
+export type AppRevisions = Array<AppRevision>;
+
+/**
+ * A single URL entry for the application. If the domain is a wildcard custom domain (e.g. *.sandbox.vybe.build), use subdomain to pick a specific subdomain. If the domain is a direct custom domain (e.g. app.vybe.build), subdomain is not needed.
+ */
+export type AppUrl = {
+    /**
+     * Custom domain (must be a verified custom domain in the workspace). Can be a wildcard domain (e.g. sandbox.vybe.build registered as *.sandbox.vybe.build) or a direct domain (e.g. app.vybe.build).
+     */
+    domain: string;
+    /**
+     * Subdomain to use with a wildcard custom domain (optional)
+     */
+    subdomain?: string;
+};
+
+/**
+ * URL configuration for the application. Each entry defines a custom URL through which the application is accessible. The domain must be a verified custom domain in the workspace.
+ */
+export type AppUrls = Array<AppUrl>;
+
+/**
+ * Long-running application deployment that runs your custom code as a publicly accessible endpoint. Applications are always public and use mk3 generation.
+ */
+export type Application = {
+    events?: CoreEvents;
+    metadata: Metadata;
+    /**
+     * Infrastructure generation this application is deployed on (mk3.0 or mk3.1).
+     */
+    readonly nodeGeneration?: string;
+    spec: ApplicationSpec;
+    /**
+     * Application status computed from events
+     */
+    readonly status?: string;
+};
+
+/**
+ * Long-running application deployment that runs your custom code as a publicly accessible endpoint. Applications are always public and use mk3 generation.
+ */
+export type ApplicationWritable = {
+    events?: CoreEventsWritable;
+    metadata: MetadataWritable;
+    spec: ApplicationSpec;
+};
+
+/**
+ * Configuration for a single application extension. The fields used depend on the extension key; for ai.blaxel.experimental/bind-to-sandbox only "sandbox" is used.
+ */
+export type ApplicationExtension = {
+    /**
+     * Name of the sandbox this application binds to (used by the ai.blaxel.experimental/bind-to-sandbox extension).
+     */
+    sandbox?: string;
+};
+
+/**
+ * Map of experimental, opt-in application extensions keyed by fully-qualified extension name (e.g. "ai.blaxel.experimental/bind-to-sandbox").
+ */
+export type ApplicationExtensions = {
+    [key: string]: ApplicationExtension;
+};
+
+/**
+ * Cursor-paginated list of applications. Returned starting with API version 2026-04-28; older API versions return a bare array of applications instead.
+ */
+export type ApplicationList = {
+    /**
+     * Page of applications.
+     */
+    data?: Array<Application>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of applications. Returned starting with API version 2026-04-28; older API versions return a bare array of applications instead.
+ */
+export type ApplicationListWritable = {
+    /**
+     * Page of applications.
+     */
+    data?: Array<ApplicationWritable>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Configuration for an application including revision management, URL routing, and deployment region
+ */
+export type ApplicationSpec = {
+    /**
+     * When false, the application is disabled and will not serve requests
+     */
+    enabled?: boolean;
+    /**
+     * Environment variables for the application
+     */
+    envs?: Array<Env>;
+    extensions?: ApplicationExtensions;
+    /**
+     * Container image for the application. The backend generates a revision from the spec-level compute (image, memory, envs, port) on every create/update — clients set the compute here, exactly like agents and functions, and never craft revisions by hand.
+     */
+    image?: string;
+    /**
+     * Memory allocation in megabytes for the application (default 2048). Determines CPU allocation (CPU = memory / 2048).
+     */
+    memory?: number;
+    /**
+     * Port the application listens on (default 8080)
+     */
+    port?: number;
+    /**
+     * When true, the application proxies to an existing sandbox (the active revision image is the sandbox name) instead of building and deploying its own compute. Proxy applications have no deployment pipeline and are always reported as deployed. Deprecated — prefer the ai.blaxel.experimental/bind-to-sandbox extension.
+     */
+    proxy?: boolean;
+    /**
+     * Region where the application is deployed (e.g. us-pdx-1, eu-lon-1)
+     */
+    region?: string;
+    revision?: AppRevisionConfiguration;
+    revisions?: AppRevisions;
+    urls?: AppUrls;
+};
+
+export type Applications = Array<Application>;
+
+export type ApplicationsWritable = Array<ApplicationWritable>;
+
+/**
+ * Changelog entry shown in the controlplane UI.
+ */
+export type ChangelogEntry = {
+    /**
+     * Markdown body for the changelog entry.
+     */
+    content?: string;
+    /**
+     * Release date for the changelog entry in YYYY-MM-DD format.
+     */
+    date?: string;
+    /**
+     * Changelog entry title.
+     */
+    title?: string;
+};
+
+/**
+ * Latest changelog entries shown in the controlplane UI.
+ */
+export type ChangelogResponse = {
+    /**
+     * Latest changelog entries, newest first.
+     */
+    entries?: Array<ChangelogEntry>;
 };
 
 /**
@@ -158,6 +400,10 @@ export type Configuration = {
      * Countries
      */
     countries?: Array<Country>;
+    /**
+     * Auto-detected closest region based on viewer geolocation (from CloudFront headers). Empty when geo headers are not available.
+     */
+    detectedRegion?: string;
     /**
      * Private locations managed with blaxel operator
      */
@@ -299,6 +545,10 @@ export type CreateJobExecutionOutput = {
  */
 export type CreateJobExecutionRequest = {
     /**
+     * When false, capacity is checked synchronously and the request is rejected immediately with a 429 error if the execution cannot start right now, instead of being queued and retried in the background. No execution is created on rejection. Defaults to true (queue and retry).
+     */
+    allowQueue?: boolean;
+    /**
      * Environment variable overrides (optional, will merge with job's environment variables)
      */
     env?: {
@@ -368,6 +618,10 @@ export type CustomDomainMetadata = TimeFields & OwnerFields & {
      */
     name?: string;
     /**
+     * If this custom domain is shared from another workspace of the same account, this field contains the name of the source (owning) workspace. Empty for owned domains.
+     */
+    readonly sharedFromWorkspace?: string;
+    /**
      * Workspace name
      */
     workspace?: string;
@@ -393,6 +647,24 @@ export type CustomDomainMetadataWritable = TimeFields & OwnerFields & {
 };
 
 /**
+ * A workspace (or the whole account) a custom domain is shared with
+ */
+export type CustomDomainShareTarget = {
+    /**
+     * Share status; always "active" for same-account custom domain shares.
+     */
+    status: string;
+    /**
+     * The workspace the domain is shared with, or "account" for an account-wide share.
+     */
+    workspace: string;
+    /**
+     * Display name of the target workspace (empty for an account-wide share).
+     */
+    workspaceDisplayName?: string;
+};
+
+/**
  * Custom domain specification
  */
 export type CustomDomainSpec = {
@@ -400,6 +672,14 @@ export type CustomDomainSpec = {
      * CNAME target for the domain
      */
     cnameRecords?: string;
+    /**
+     * Type of custom domain (previews or applications)
+     */
+    domainType?: 'previews' | 'applications';
+    /**
+     * Preview ID to route to when a preview lookup fails on this custom domain
+     */
+    fallbackPreviewId?: string;
     /**
      * Last verification attempt timestamp
      */
@@ -413,11 +693,21 @@ export type CustomDomainSpec = {
      */
     status?: 'pending' | 'verified' | 'failed';
     /**
+     * Subject Alternative Names (SANs) for the ACM certificate. Only applicable for application domains.
+     */
+    subjectAlternativeNames?: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
      * Map of TXT record names to values for domain verification
      */
     txtRecords?: {
         [key: string]: string;
     };
+    /**
+     * How the TLS certificate is validated. "dns" (default) requires the certificate validation CNAME records to be published; "http" validates over HTTP once the domain points to Blaxel and requires no validation record. HTTP validation is not available for wildcard domains (previews or "*." names) and cannot be changed after creation.
+     */
+    validationMethod?: 'dns' | 'http';
     /**
      * Error message if verification failed
      */
@@ -433,6 +723,14 @@ export type CustomDomainSpecWritable = {
      */
     cnameRecords?: string;
     /**
+     * Type of custom domain (previews or applications)
+     */
+    domainType?: 'previews' | 'applications';
+    /**
+     * Preview ID to route to when a preview lookup fails on this custom domain
+     */
+    fallbackPreviewId?: string;
+    /**
      * Region that the custom domain is associated with
      */
     region?: string;
@@ -441,11 +739,21 @@ export type CustomDomainSpecWritable = {
      */
     status?: 'pending' | 'verified' | 'failed';
     /**
+     * Subject Alternative Names (SANs) for the ACM certificate. Only applicable for application domains.
+     */
+    subjectAlternativeNames?: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
      * Map of TXT record names to values for domain verification
      */
     txtRecords?: {
         [key: string]: string;
     };
+    /**
+     * How the TLS certificate is validated. "dns" (default) requires the certificate validation CNAME records to be published; "http" validates over HTTP once the domain points to Blaxel and requires no validation record. HTTP validation is not available for wildcard domains (previews or "*." names) and cannot be changed after creation.
+     */
+    validationMethod?: 'dns' | 'http';
 };
 
 /**
@@ -468,8 +776,50 @@ export type Drive = {
 export type DriveWritable = {
     events?: CoreEventsWritable;
     metadata: MetadataWritable;
-    spec: DriveSpecWritable;
+    spec: DriveSpec;
     state?: DriveStateWritable;
+};
+
+/**
+ * Cursor-paginated list of drives. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type DriveList = {
+    /**
+     * Page of drives.
+     */
+    data?: Array<Drive>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of drives. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type DriveListWritable = {
+    /**
+     * Page of drives.
+     */
+    data?: Array<DriveWritable>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Permission that controls which workloads can access a drive. A workload must have ALL specified labels (AND logic). Permissions are evaluated with OR logic — the first matching permission grants access.
+ */
+export type DrivePermission = {
+    /**
+     * Labels that the workload must have. All labels must match (AND logic). Empty labels match all workloads.
+     */
+    labels?: {
+        [key: string]: unknown;
+    };
+    /**
+     * Access mode granted by this permission
+     */
+    mode?: 'read' | 'read-write';
+    /**
+     * Subfolder path to restrict access to. Defaults to / (full drive).
+     */
+    path?: string;
 };
 
 /**
@@ -477,31 +827,13 @@ export type DriveWritable = {
  */
 export type DriveSpec = {
     /**
-     * The internal infrastructure resource identifier for this drive (bucket name)
+     * Permissions controlling which workloads can access this drive. Empty means all workloads in the workspace can access the drive. Maximum 3 permissions.
      */
-    readonly infrastructureId?: string;
+    permissions?: Array<DrivePermission>;
     /**
      * Deployment region for the drive (e.g., us-pdx-1, eu-lon-1). Must match the region of resources it attaches to.
      */
     region?: string;
-    /**
-     * Optional size limit for the drive in GB. If not specified, drive has no size limit.
-     */
-    size?: number;
-};
-
-/**
- * Immutable drive configuration set at creation time
- */
-export type DriveSpecWritable = {
-    /**
-     * Deployment region for the drive (e.g., us-pdx-1, eu-lon-1). Must match the region of resources it attaches to.
-     */
-    region?: string;
-    /**
-     * Optional size limit for the drive in GB. If not specified, drive has no size limit.
-     */
-    size?: number;
 };
 
 /**
@@ -596,6 +928,13 @@ export type EgressGatewaySpec = {
      * Region where the egress gateway is provisioned (e.g. us-pdx-1, eu-lon-1)
      */
     region: string;
+};
+
+/**
+ * Sandboxes currently bound to each egress gateway. Returned by GET /egressgateways/usage so the egress-IPs UI can render attachment counts without fetching the sandboxes listing full. Keys are gateway names; values are sandbox names.
+ */
+export type EgressGatewayUsage = {
+    [key: string]: Array<string>;
 };
 
 /**
@@ -777,9 +1116,19 @@ export type ExpirationPolicy = {
      */
     type?: 'ttl-idle' | 'ttl-max-age' | 'date';
     /**
-     * Duration value for TTL policies (e.g., '30m', '24h', '7d') or ISO 8601 date for date policies
+     * Duration value for TTL policies (e.g., '30m', '24h', '7d'; minimum '60s' for ttl-idle, '5m' for ttl-max-age) or ISO 8601 date for date policies
      */
     value?: string;
+};
+
+/**
+ * Firewall configuration specifying which network lockdown rulesets to apply. Valid rulesets are "default" (no-op), "proxy" (restrict egress to proxy), and "dedicated-ip" (restrict egress to dedicated IP gateway).
+ */
+export type FirewallConfig = {
+    /**
+     * List of firewall rulesets to apply. Valid values: "default" (no-op), "proxy" (restrict egress to proxy), "dedicated-ip" (restrict egress to dedicated IP gateway).
+     */
+    rulesets?: Array<string>;
 };
 
 /**
@@ -841,6 +1190,28 @@ export type FunctionWritable = {
 };
 
 /**
+ * Cursor-paginated list of MCP server functions. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type FunctionList = {
+    /**
+     * Page of functions.
+     */
+    data?: Array<_Function>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of MCP server functions. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type FunctionListWritable = {
+    /**
+     * Page of functions.
+     */
+    data?: Array<FunctionWritable>;
+    meta?: PaginationMeta;
+};
+
+/**
  * Runtime configuration defining how the MCP server function is deployed and scaled
  */
 export type FunctionRuntime = {
@@ -868,6 +1239,7 @@ export type FunctionRuntime = {
      * Minimum instances to keep warm. Set to 1+ to eliminate cold starts, 0 for scale-to-zero.
      */
     minScale?: number;
+    ports?: Ports;
     /**
      * Transport compatibility for the MCP, can be "websocket" or "http-stream"
      */
@@ -939,9 +1311,9 @@ export type GroupWorkspaceMapping = {
      */
     groupName?: string;
     /**
-     * Role to assign in this workspace (admin or member)
+     * Role to assign in this workspace (admin, member or viewer)
      */
-    role?: 'admin' | 'member';
+    role?: 'admin' | 'member' | 'viewer';
 };
 
 export type Image = {
@@ -1051,6 +1423,21 @@ export type ImageSpecWritable = {
      * List of tags available for this image.
      */
     tags?: Array<ImageTagWritable>;
+};
+
+export type ImageSummary = {
+    metadata: ImageMetadata;
+    spec: ImageSummarySpec;
+};
+
+export type ImageSummaryWritable = {
+    metadata: ImageMetadataWritable;
+    spec: ImageSummarySpecWritable;
+};
+
+export type ImageSummarySpec = {
+    readonly size?: number;
+    readonly tagCount?: number;
 };
 
 export type ImageTag = {
@@ -1318,6 +1705,28 @@ export type JobExecutionWritable = {
 };
 
 /**
+ * Cursor-paginated list of job executions. Returned starting with API version 2026-04-28; older API versions keep the legacy offset-based contract and return a bare array.
+ */
+export type JobExecutionList = {
+    /**
+     * Page of job executions.
+     */
+    data?: Array<JobExecution>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of job executions. Returned starting with API version 2026-04-28; older API versions keep the legacy offset-based contract and return a bare array.
+ */
+export type JobExecutionListWritable = {
+    /**
+     * Page of job executions.
+     */
+    data?: Array<JobExecutionWritable>;
+    meta?: PaginationMeta;
+};
+
+/**
  * Job execution metadata
  */
 export type JobExecutionMetadata = {
@@ -1428,9 +1837,17 @@ export type JobExecutionSpec = {
      */
     parallelism?: number;
     /**
+     * Number of tasks of this execution
+     */
+    taskCount?: number;
+    /**
      * List of execution tasks
      */
     tasks?: Array<JobExecutionTask>;
+    /**
+     * Where this execution's task list is stored (server-managed)
+     */
+    readonly tasksRef?: string;
     /**
      * Job timeout in seconds (captured at execution creation time)
      */
@@ -1455,6 +1872,10 @@ export type JobExecutionSpecWritable = {
      * Number of parallel tasks
      */
     parallelism?: number;
+    /**
+     * Number of tasks of this execution
+     */
+    taskCount?: number;
     /**
      * List of execution tasks
      */
@@ -1587,6 +2008,28 @@ export type JobExecutionTaskCondition = {
 };
 
 /**
+ * Cursor-paginated list of an execution's tasks. Tasks are derived from event history; pagination slices the in-memory list and the cursor is a base64-JSON offset bound to (workspace, job, execution).
+ */
+export type JobExecutionTaskList = {
+    /**
+     * Page of execution tasks.
+     */
+    data?: Array<JobExecutionTask>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of an execution's tasks. Tasks are derived from event history; pagination slices the in-memory list and the cursor is a base64-JSON offset bound to (workspace, job, execution).
+ */
+export type JobExecutionTaskListWritable = {
+    /**
+     * Page of execution tasks.
+     */
+    data?: Array<JobExecutionTaskWritable>;
+    meta?: PaginationMeta;
+};
+
+/**
  * Job execution task metadata
  */
 export type JobExecutionTaskMetadata = {
@@ -1646,11 +2089,33 @@ export type JobExecutionTaskSpec = {
 export type JobExecutionTaskStatus = 'unspecified' | 'pending' | 'reconciling' | 'failed' | 'succeeded' | 'running' | 'cancelled';
 
 /**
+ * Cursor-paginated list of batch jobs. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type JobList = {
+    /**
+     * Page of jobs.
+     */
+    data?: Array<Job>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of batch jobs. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type JobListWritable = {
+    /**
+     * Page of jobs.
+     */
+    data?: Array<JobWritable>;
+    meta?: PaginationMeta;
+};
+
+/**
  * Runtime configuration defining how batch job tasks are executed with parallelism and retry settings
  */
 export type JobRuntime = {
     /**
-     * Percentage of VM RAM allocated for disk storage (tmpfs overlay). Valid range 10-95, default 50. Only applies to mk3.1 (microVM) generation.
+     * Percentage of VM RAM allocated for disk storage (tmpfs overlay). Valid range 10-95, default 80. Only applies to mk3.1 (microVM) generation.
      */
     diskPercent?: number;
     /**
@@ -1658,7 +2123,7 @@ export type JobRuntime = {
      */
     envs?: Array<Env>;
     /**
-     * Infrastructure generation: mk2 (containers, 2-10s cold starts) or mk3 (microVMs, sub-25ms cold starts)
+     * Infrastructure generation. Jobs always run on mk3 (microVMs); any value sent on input is ignored.
      */
     generation?: 'mk2' | 'mk3';
     /**
@@ -1747,6 +2212,76 @@ export type JobVolume = {
 };
 
 export type JobVolumes = Array<JobVolume>;
+
+/**
+ * LiteVolume is the listing-shape projection of a Volume. Drops events to keep page payloads small.
+ */
+export type LiteVolume = {
+    metadata?: LiteVolumeMetadata;
+    spec?: LiteVolumeSpec;
+    state?: VolumeState;
+    /**
+     * Computed status of the volume.
+     */
+    status?: string;
+    /**
+     * Termination timestamp for soft-deleted volumes.
+     */
+    terminatedAt?: string;
+};
+
+/**
+ * LiteVolume is the listing-shape projection of a Volume. Drops events to keep page payloads small.
+ */
+export type LiteVolumeWritable = {
+    metadata?: LiteVolumeMetadata;
+    spec?: LiteVolumeSpec;
+    state?: VolumeStateWritable;
+    /**
+     * Computed status of the volume.
+     */
+    status?: string;
+    /**
+     * Termination timestamp for soft-deleted volumes.
+     */
+    terminatedAt?: string;
+};
+
+/**
+ * Compact metadata for a Volume, returned in listing responses.
+ */
+export type LiteVolumeMetadata = {
+    createdAt?: string;
+    /**
+     * User or service account that created the volume.
+     */
+    createdBy?: string;
+    displayName?: string;
+    /**
+     * Caller-owned identifier for external lookups.
+     */
+    externalId?: string;
+    name?: string;
+    updatedAt?: string;
+    /**
+     * User or service account that last updated the volume.
+     */
+    updatedBy?: string;
+};
+
+/**
+ * Compact spec for a Volume, returned in listing responses.
+ */
+export type LiteVolumeSpec = {
+    /**
+     * Region the volume is provisioned in.
+     */
+    region?: string;
+    /**
+     * Volume size in gigabytes.
+     */
+    size?: number;
+};
 
 /**
  * Location availability for policies
@@ -1918,6 +2453,10 @@ export type Metadata = TimeFields & OwnerFields & {
      * Human-readable name for display in the UI. Can contain spaces and special characters, max 63 characters.
      */
     displayName?: string;
+    /**
+     * Caller-owned identifier for external lookups. Max 64 chars, alphanumeric + dash.
+     */
+    externalId?: string;
     labels?: MetadataLabels;
     /**
      * Unique identifier for the resource within the workspace. Must be lowercase alphanumeric with hyphens, max 49 characters. Immutable after creation.
@@ -1945,6 +2484,10 @@ export type MetadataWritable = TimeFields & OwnerFields & {
      * Human-readable name for display in the UI. Can contain spaces and special characters, max 63 characters.
      */
     displayName?: string;
+    /**
+     * Caller-owned identifier for external lookups. Max 64 chars, alphanumeric + dash.
+     */
+    externalId?: string;
     labels?: MetadataLabels;
     /**
      * Unique identifier for the resource within the workspace. Must be lowercase alphanumeric with hyphens, max 49 characters. Immutable after creation.
@@ -1977,6 +2520,28 @@ export type ModelWritable = {
     metadata: MetadataWritable;
     spec: ModelSpec;
     status?: Status;
+};
+
+/**
+ * Cursor-paginated list of model gateway endpoints. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type ModelList = {
+    /**
+     * Page of models.
+     */
+    data?: Array<Model>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of model gateway endpoints. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type ModelListWritable = {
+    /**
+     * Page of models.
+     */
+    data?: Array<ModelWritable>;
+    meta?: PaginationMeta;
 };
 
 /**
@@ -2050,7 +2615,7 @@ export type OAuth = {
 };
 
 /**
- * Owner fields for Persistance
+ * Owner fields for Persistence
  */
 export type OwnerFields = {
     /**
@@ -2061,6 +2626,28 @@ export type OwnerFields = {
      * The user or service account who updated the resource
      */
     readonly updatedBy?: string;
+};
+
+/**
+ * Pagination metadata returned alongside a page of listing results. Always present on listing endpoints starting with API version 2026-04-28.
+ */
+export type PaginationMeta = {
+    /**
+     * True when more pages are available beyond the current one.
+     */
+    hasMore?: boolean;
+    /**
+     * Opaque cursor to pass back as the `cursor` query param for the next page. Empty when there are no more pages.
+     */
+    nextCursor?: string;
+    /**
+     * Total number of items in the workspace, ignoring the current page's filters. Lets the UI render "page X of Y" without walking the cursor chain. Computed from the hash-only metadata.workspace GSI count, so search (`q`) does not narrow it.
+     */
+    total?: number;
+    /**
+     * True when `total` is a lower bound rather than a complete count. Counting a very large workspace is bounded so the listing stays fast, and this flag says the real number is higher. Clients must not derive a page count from `total` when this is set — keep paging with `nextCursor` until `hasMore` is false.
+     */
+    totalIsPartial?: boolean;
 };
 
 /**
@@ -2297,6 +2884,10 @@ export type PendingInvitationRender = {
      */
     expiresAt?: string;
     /**
+     * Opaque invitation identifier
+     */
+    invitationId?: string;
+    /**
      * Invitation date
      */
     invitedAt?: string;
@@ -2387,6 +2978,7 @@ export type PoliciesList = Array<string>;
 export type Policy = {
     metadata: Metadata;
     spec: PolicySpec;
+    usage?: PolicyUsageCounts;
 };
 
 /**
@@ -2395,6 +2987,29 @@ export type Policy = {
 export type PolicyWritable = {
     metadata: MetadataWritable;
     spec: PolicySpec;
+    usage?: PolicyUsageCounts;
+};
+
+/**
+ * Cursor-paginated list of policies. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type PolicyList = {
+    /**
+     * Page of policies.
+     */
+    data?: Array<Policy>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of policies. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type PolicyListWritable = {
+    /**
+     * Page of policies.
+     */
+    data?: Array<PolicyWritable>;
+    meta?: PaginationMeta;
 };
 
 /**
@@ -2449,7 +3064,7 @@ export type PolicyMaxTokens = {
 /**
  * PolicyResourceType is a type of resource, e.g. model, function, etc.
  */
-export type PolicyResourceType = 'model' | 'function' | 'agent' | 'sandbox';
+export type PolicyResourceType = 'model' | 'function' | 'agent' | 'sandbox' | 'application';
 
 /**
  * PolicyResourceTypes is a local type that wraps a slice of PolicyResourceType
@@ -2472,6 +3087,53 @@ export type PolicySpec = {
      * Policy type, can be location or flavor
      */
     type?: 'location' | 'flavor' | 'maxToken';
+};
+
+/**
+ * Per-resource counts of how many resources reference a policy. Computed by the policies listing endpoint to avoid client-side fan-out across the agents/models/functions/sandboxes/jobs listings.
+ */
+export type PolicyUsageCounts = {
+    agents?: number;
+    functions?: number;
+    jobs?: number;
+    models?: number;
+    sandboxes?: number;
+};
+
+/**
+ * Resources currently referencing a policy. Returned by GET /policies/{name}/usages so the policies UI can render attachments without fetching the agents/models/functions listings full.
+ */
+export type PolicyUsages = {
+    /**
+     * Names of agents whose spec.policies contains this policy.
+     */
+    agents?: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * Names of functions whose spec.policies contains this policy.
+     */
+    functions?: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * Names of jobs whose spec.policies contains this policy.
+     */
+    jobs?: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * Names of models whose spec.policies contains this policy.
+     */
+    models?: Array<{
+        [key: string]: unknown;
+    }>;
+    /**
+     * Names of sandboxes whose spec.policies contains this policy.
+     */
+    sandboxes?: Array<{
+        [key: string]: unknown;
+    }>;
 };
 
 /**
@@ -2598,13 +3260,13 @@ export type PreviewSpec = {
      */
     readonly region?: string;
     /**
-     * Those headers will be set in all requests to your preview. This is especially useful to set the Authorization header.
+     * Those headers will be set in all requests to your preview. This is especially useful to set the Authorization header. At most 20 headers and 8 KiB in total unless your quota allows more; X-Blaxel-* headers are reserved.
      */
     requestHeaders?: {
         [key: string]: string;
     };
     /**
-     * Those headers will be set in all responses of your preview. This is especially useful to set the CORS headers.
+     * Those headers will be set in all responses of your preview. This is especially useful to set the CORS headers. At most 20 headers and 8 KiB in total unless your quota allows more.
      */
     responseHeaders?: {
         [key: string]: string;
@@ -2644,13 +3306,13 @@ export type PreviewSpecWritable = {
      */
     public?: boolean;
     /**
-     * Those headers will be set in all requests to your preview. This is especially useful to set the Authorization header.
+     * Those headers will be set in all requests to your preview. This is especially useful to set the Authorization header. At most 20 headers and 8 KiB in total unless your quota allows more; X-Blaxel-* headers are reserved.
      */
     requestHeaders?: {
         [key: string]: string;
     };
     /**
-     * Those headers will be set in all responses of your preview. This is especially useful to set the CORS headers.
+     * Those headers will be set in all responses of your preview. This is especially useful to set the CORS headers. At most 20 headers and 8 KiB in total unless your quota allows more.
      */
     responseHeaders?: {
         [key: string]: string;
@@ -2746,13 +3408,35 @@ export type PrivateLocation = {
  */
 export type ProxyConfig = {
     /**
+     * List of allowed external domains (allowlist). When set, only these domains are reachable. Supports wildcards (e.g. *.s3.amazonaws.com).
+     */
+    allowedDomains?: Array<string>;
+    /**
      * Domains that bypass the proxy entirely via the NO_PROXY directive. Traffic to these destinations goes direct, not through the CONNECT tunnel. Supports wildcards. Note that localhost, private ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), 169.254.169.254, .local and .internal are always bypassed by default.
      */
     bypass?: Array<string>;
     /**
+     * List of forbidden external domains (denylist). When set, all domains except these are reachable. Supports wildcards (e.g. *.malware.com). If both allowedDomains and forbiddenDomains are set, allowedDomains takes precedence.
+     */
+    forbiddenDomains?: Array<string>;
+    /**
      * Per-destination routing rules with header/body injection and secrets. Use destinations ["*"] for global rules that apply to all destinations.
      */
     routing?: Array<ProxyTarget>;
+};
+
+/**
+ * Standby behavior applied by the platform proxy while a matching request waits on its upstream response headers. Preview: requires the sandbox-standby feature on the workspace (listed by GET /features once enabled).
+ */
+export type ProxyStandby = {
+    /**
+     * Seconds a matching request must wait on its upstream response before the sandbox is put in standby. Defaults to 1.
+     */
+    afterSeconds?: number;
+    /**
+     * Whether to put the sandbox in standby while a matching request waits on its upstream response
+     */
+    enabled?: boolean;
 };
 
 /**
@@ -2781,6 +3465,7 @@ export type ProxyTarget = {
     secrets?: {
         [key: string]: string;
     };
+    standby?: ProxyStandby;
 };
 
 export type PublicIp = {
@@ -2841,6 +3526,10 @@ export type Region = {
      */
     location?: string;
     /**
+     * Whether this region supports mk3.1 (blaxel nodes). Required for Application and Job deployments.
+     */
+    mk31Available?: boolean;
+    /**
      * Region name
      */
     name?: string;
@@ -2854,6 +3543,24 @@ export type Region = {
  * Repository
  */
 export type Repository = {
+    /**
+     * User who linked this GitHub repository. Set by the server once it has checked that this user can reach the repository through the Blaxel GitHub App; pushes to the repository only deploy an agent whose link has one. Any value sent by a client is ignored.
+     */
+    readonly linkedBy?: string;
+    /**
+     * Repository type
+     */
+    type?: string;
+    /**
+     * Repository URL
+     */
+    url?: string;
+};
+
+/**
+ * Repository
+ */
+export type RepositoryWritable = {
     /**
      * Repository type
      */
@@ -3072,16 +3779,26 @@ export type SsoDomainSpecWritable = {
  * Lightweight virtual machine for secure AI code execution. Sandboxes resume from standby in under 25ms and automatically scale to zero after inactivity, preserving memory state including running processes and filesystem.
  */
 export type Sandbox = {
+    archive?: SandboxArchive;
+    /**
+     * Infrastructure failures recorded on the sandbox, oldest first (read-only, managed by the system)
+     */
+    readonly errors?: Array<SandboxInfrastructureError>;
     events?: CoreEvents;
     /**
      * Time in seconds until the sandbox is automatically deleted based on TTL and lifecycle policies. Only present for sandboxes with lifecycle configured.
      */
     readonly expiresIn?: number;
+    forkedFrom?: SandboxForkOrigin;
     /**
      * Last time the sandbox was used (read-only, managed by the system)
      */
     readonly lastUsedAt?: string;
     metadata: Metadata;
+    /**
+     * Infrastructure generation this sandbox is deployed on (mk3.0 or mk3.1).
+     */
+    readonly nodeGeneration?: string;
     spec: SandboxSpec;
     /**
      * Current state of the sandbox (read-only, managed by the system)
@@ -3094,9 +3811,11 @@ export type Sandbox = {
  * Lightweight virtual machine for secure AI code execution. Sandboxes resume from standby in under 25ms and automatically scale to zero after inactivity, preserving memory state including running processes and filesystem.
  */
 export type SandboxWritable = {
+    archive?: SandboxArchiveWritable;
     events?: CoreEventsWritable;
+    forkedFrom?: SandboxForkOrigin;
     metadata: MetadataWritable;
-    spec: SandboxSpec;
+    spec: SandboxSpecWritable;
     /**
      * Current state of the sandbox (read-only, managed by the system)
      */
@@ -3105,11 +3824,97 @@ export type SandboxWritable = {
 };
 
 /**
+ * State of the filesystem archive of a sandbox. An archive holds the writable filesystem changes and the process configurations of the sandbox, not its memory, so restoring it produces a sandbox with the same disk state and freshly started processes.
+ */
+export type SandboxArchive = {
+    /**
+     * When the archive was created (read-only)
+     */
+    readonly createdAt?: string;
+    /**
+     * Infrastructure generation the archive was taken from (read-only)
+     */
+    readonly generation?: string;
+    /**
+     * Storage key of the archive (read-only)
+     */
+    readonly key?: string;
+    restore?: SandboxArchiveRestore;
+    /**
+     * When the restore of the archive started, while the sandbox is being unarchived (read-only)
+     */
+    readonly restoreStartedAt?: string;
+    /**
+     * Size of the archive in bytes (read-only)
+     */
+    readonly size?: number;
+    /**
+     * When the archive was started, while the filesystem of the sandbox is still being uploaded (read-only)
+     */
+    readonly startedAt?: string;
+};
+
+/**
+ * State of the filesystem archive of a sandbox. An archive holds the writable filesystem changes and the process configurations of the sandbox, not its memory, so restoring it produces a sandbox with the same disk state and freshly started processes.
+ */
+export type SandboxArchiveWritable = {
+    restore?: SandboxArchiveRestoreWritable;
+};
+
+/**
+ * Progress of the restore of a sandbox archive. A restore writes the archived filesystem over the image the sandbox booted from, which takes as long as the archive is big; the sandbox answers and its terminal is reachable throughout, but nothing may write to its filesystem until the restore is done.
+ */
+export type SandboxArchiveRestore = {
+    /**
+     * Number of files restored so far (read-only)
+     */
+    readonly files?: number;
+    /**
+     * Bytes of the archive restored so far (read-only)
+     */
+    readonly restoredBytes?: number;
+    /**
+     * Phase of the restore (read-only)
+     */
+    state?: 'downloading' | 'extracting' | 'relaunching' | 'succeeded' | 'failed';
+    /**
+     * Total size of the archive being restored in bytes, absent when the store did not announce it (read-only)
+     */
+    readonly totalBytes?: number;
+};
+
+/**
+ * Progress of the restore of a sandbox archive. A restore writes the archived filesystem over the image the sandbox booted from, which takes as long as the archive is big; the sandbox answers and its terminal is reachable throughout, but nothing may write to its filesystem until the restore is done.
+ */
+export type SandboxArchiveRestoreWritable = {
+    /**
+     * Phase of the restore (read-only)
+     */
+    state?: 'downloading' | 'extracting' | 'relaunching' | 'succeeded' | 'failed';
+};
+
+/**
+ * Optional Hub template settings applied by the console without additional sandbox creation lookups.
+ */
+export type SandboxCreationOptions = {
+    /**
+     * Kernel selection arguments copied into runtime.extraArgs. At most 8 entries.
+     */
+    extraArgs?: {
+        [key: string]: string;
+    };
+    /**
+     * Volume attachments included in the creation request. At most 5 attachments per template.
+     */
+    volumes?: Array<VolumeAttachment>;
+};
+
+/**
  * Pre-configured sandbox template available in the Sandbox Hub for quick deployment with predefined tools and configurations
  */
 export type SandboxDefinition = {
     /**
-     * Categories of the defintion
+     * Categories of the definition
      */
     categories?: Array<{
         [key: string]: unknown;
@@ -3118,8 +3923,9 @@ export type SandboxDefinition = {
      * If the definition is coming soon
      */
     coming_soon?: boolean;
+    creationOptions?: SandboxCreationOptions;
     /**
-     * Description of the defintion
+     * Description of the definition
      */
     description?: string;
     /**
@@ -3139,11 +3945,19 @@ export type SandboxDefinition = {
      */
     icon?: string;
     /**
+     * Nonempty dark-mode icon URL in responses. Blank inputs use the resolved light-mode icon.
+     */
+    iconDark?: string;
+    /**
+     * Nonempty light-mode icon URL in responses. Blank inputs use icon, iconDark, then the default Hub icon.
+     */
+    iconLight?: string;
+    /**
      * Image of the Sandbox definition
      */
     image?: string;
     /**
-     * Long description of the defintion
+     * Long description of the definition
      */
     longDescription?: string;
     /**
@@ -3166,7 +3980,7 @@ export type SandboxDefinition = {
 };
 
 /**
- * Error response returned by the CreateSandbox endpoint with extended details about the failure
+ * Error response returned by the CreateSandbox and ForkSandbox endpoints with extended details about the failure
  */
 export type SandboxError = {
     /**
@@ -3206,6 +4020,103 @@ export type SandboxError = {
 };
 
 /**
+ * The sandbox (and snapshot, when there was one) a forked sandbox was created from. It is a link kept for context: the fork does not depend on either, and both may have been deleted since.
+ */
+export type SandboxForkOrigin = {
+    /**
+     * Name of the sandbox the fork was created from. For a fork of a snapshot, the sandbox that snapshot was captured from.
+     */
+    sandbox?: string;
+    /**
+     * Identifier of the snapshot the fork was created from. Empty when the fork copied the source sandbox's live state directly.
+     */
+    snapshotId?: string;
+};
+
+/**
+ * Request body for forking a sandbox into an application. Creates a new application or adds a canary revision to an existing one.
+ */
+export type SandboxForkRequest = {
+    /**
+     * Custom domain for the application
+     */
+    customDomain?: string;
+    /**
+     * Environment variables the fork runs with, on top of the ones the source has. A variable the source already carries takes this value in the fork, one it does not is added, and every other variable of the source is kept.
+     */
+    envs?: Array<Env>;
+    lifecycle?: SandboxLifecycle;
+    /**
+     * Port to expose from the sandbox
+     */
+    port?: number;
+    /**
+     * URL prefix for the application
+     */
+    prefix?: string;
+    /**
+     * Snapshot ID to fork from. When set, the fork is created from that existing snapshot (and an application revision references it). When omitted, a fork to a sandbox copies the source sandbox's live state directly and no snapshot is persisted; a fork to an application still takes a snapshot, since its revision references one.
+     */
+    snapshotId?: string;
+    /**
+     * Name of the target application to create or update
+     */
+    targetName: string;
+    /**
+     * Target resource type to fork into
+     */
+    targetType: string;
+    /**
+     * Traffic percentage for canary deployment (0-100). When set on an existing target, creates a new revision with this traffic percentage.
+     */
+    traffic?: number;
+};
+
+/**
+ * Response returned after forking a sandbox. Contains either the new sandbox or application depending on the fork type.
+ */
+export type SandboxForkResponse = {
+    /**
+     * Name of the created or updated resource
+     */
+    name?: string;
+    /**
+     * The snapshot ID the fork was created from. Set only when the fork went through a snapshot, meaning an explicit snapshotId was supplied or the fork target is an application. Empty when the fork copied the source sandbox's live state directly.
+     */
+    snapshotId?: string;
+    /**
+     * Type of resource that was created (sandbox or application)
+     */
+    type?: 'sandbox' | 'application';
+};
+
+/**
+ * Infrastructure failure the compute plane reported for a sandbox
+ */
+export type SandboxInfrastructureError = {
+    /**
+     * Stable code of the failure pattern
+     */
+    code?: string;
+    /**
+     * Whether the failure was terminal, putting the sandbox in FAILED, as opposed to being cleared by a restart
+     */
+    fatal?: boolean;
+    /**
+     * Instance the failure was reported for
+     */
+    instance?: string;
+    /**
+     * Reason reported with the failure
+     */
+    message?: string;
+    /**
+     * Time at which the failure was recorded
+     */
+    time?: string;
+};
+
+/**
  * Lifecycle configuration controlling automatic sandbox deletion based on idle time, max age, or specific dates
  */
 export type SandboxLifecycle = {
@@ -3220,25 +4131,70 @@ export type SandboxLifecycle = {
 };
 
 /**
- * Network configuration for a sandbox including domain filtering, egress IP binding, and proxy settings
+ * Cursor-paginated list of sandboxes. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type SandboxList = {
+    /**
+     * Page of sandboxes. Items use the lite shape (no inline event history) to keep the page payload small, matching the unpaginated response.
+     */
+    data?: Array<Sandbox>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of sandboxes. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type SandboxListWritable = {
+    /**
+     * Page of sandboxes. Items use the lite shape (no inline event history) to keep the page payload small, matching the unpaginated response.
+     */
+    data?: Array<SandboxWritable>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Network configuration for a sandbox including subnet, firewall rulesets, domain filtering, egress IP binding, and proxy settings
  */
 export type SandboxNetwork = {
     /**
-     * List of allowed external domains (allowlist). When set, only these domains are reachable. Supports wildcards (e.g. *.s3.amazonaws.com).
+     * Deprecated: use proxy.allowedDomains instead. List of allowed external domains (allowlist). Kept for backward compatibility.
      */
     allowedDomains?: Array<string>;
     egress?: EgressConfig;
+    firewall?: FirewallConfig;
     /**
-     * List of forbidden external domains (denylist). When set, all domains except these are reachable. Supports wildcards (e.g. *.malware.com). If both allowedDomains and forbiddenDomains are set, allowedDomains takes precedence.
+     * Deprecated: use proxy.forbiddenDomains instead. List of forbidden external domains (denylist). Kept for backward compatibility.
      */
     forbiddenDomains?: Array<string>;
     proxy?: ProxyConfig;
+    /**
+     * Subnet name for the sandbox. Takes priority over any subnet derived from egress config. Defaults to "default" when absent.
+     */
+    subnet?: string;
+};
+
+/**
+ * Result of restoring a sandbox to one of its snapshots. The sandbox keeps its name and URLs; everything it held since the snapshot was taken is gone.
+ */
+export type SandboxRestoreResponse = {
+    /**
+     * Name of the restored sandbox
+     */
+    name: string;
+    /**
+     * Snapshot the sandbox was restored from
+     */
+    snapshotId: string;
 };
 
 /**
  * Runtime configuration defining how the sandbox VM is provisioned and its resource limits
  */
 export type SandboxRuntime = {
+    /**
+     * Maximum share of the sandbox memory its filesystem can use, in percent (10-95). The filesystem is held in memory, so files written count against the sandbox memory. Defaults to 80. mk3.1 only. Immutable after creation.
+     */
+    diskPercent?: number;
     /**
      * Environment variables injected into the sandbox. Supports Kubernetes EnvVar format with valueFrom references.
      */
@@ -3248,7 +4204,7 @@ export type SandboxRuntime = {
      */
     expires?: string;
     /**
-     * Extra arguments for sandbox kernel selection. Supported keys: 'iptables', 'nvme'. Values: 'enabled' or 'disabled'. Determines which kernel variant the sandbox runs on. Immutable after creation.
+     * Extra arguments for kernel selection. Supported keys: 'iptables', 'nfs' (mk3.0), 'tun', 'android' and 'landlock' (mk3.1). The android variant includes tun and iptables and cannot be combined with nfs. The landlock variant enables the Landlock LSM, includes tun and iptables, and cannot be combined with android or nfs. Android and landlock requests are rejected if routing selects mk3.0. 'kernelExtensions' (mk3.1, android only for now) switches on the selected kernel's loadable modules and kernel tracing (eBPF, kprobes, perf); without it they are disabled, even for root. 'kernelPreview' (mk3.1) selects the preview kernel, the next kernel version offered before it becomes the default; it has the default kernel's features (iptables included), cannot be combined with landlock or nfs, and is rejected if routing selects mk3.0. Together with android it selects the android variant on the preview kernel (tun, iptables and a dedicated egress gateway included); without android it cannot be combined with tun or a dedicated egress gateway. Values: 'enabled' or 'disabled'. Determines which kernel variant the workload runs on. Immutable after creation.
      */
     extraArgs?: {
         [key: string]: string;
@@ -3263,14 +4219,494 @@ export type SandboxRuntime = {
     memory?: number;
     ports?: Ports;
     /**
+     * Build the image resolved to when the sandbox was created, as the image with its tag replaced by the build tag, followed by the build digest when one is recorded. Set by the platform at creation and kept while the instance runs; a value sent by a client is ignored.
+     */
+    readonly resolvedImage?: string;
+    /**
+     * Seconds the sandbox gets after a SIGUSR2 to prepare before it goes to standby (scale to zero). The workload can say it is done earlier by writing to $BLAXEL_STANDBY_READY_FILE. Defaults to 0: no signal, immediate standby.
+     */
+    standbyGracePeriodSeconds?: number;
+    /**
      * Duration in seconds the pod needs to terminate gracefully. Defaults to 0 for immediate termination.
      */
     terminationGracePeriodSeconds?: number;
     /**
-     * Time-to-live duration after which the sandbox is automatically deleted (e.g., '30m', '24h', '7d')
+     * Max-age from creation: the sandbox is deleted this long after it is created, regardless of activity (not an idle timeout). Units s, m, h, d, w (e.g., '30m', '24h', '7d', '2w'), minimum '5m'. For idle-based cleanup, use a lifecycle expiration policy of type ttl-idle.
      */
     ttl?: string;
 };
+
+/**
+ * Runtime configuration defining how the sandbox VM is provisioned and its resource limits
+ */
+export type SandboxRuntimeWritable = {
+    /**
+     * Maximum share of the sandbox memory its filesystem can use, in percent (10-95). The filesystem is held in memory, so files written count against the sandbox memory. Defaults to 80. mk3.1 only. Immutable after creation.
+     */
+    diskPercent?: number;
+    /**
+     * Environment variables injected into the sandbox. Supports Kubernetes EnvVar format with valueFrom references.
+     */
+    envs?: Array<Env>;
+    /**
+     * Absolute expiration timestamp in ISO 8601 format when the sandbox will be deleted
+     */
+    expires?: string;
+    /**
+     * Extra arguments for kernel selection. Supported keys: 'iptables', 'nfs' (mk3.0), 'tun', 'android' and 'landlock' (mk3.1). The android variant includes tun and iptables and cannot be combined with nfs. The landlock variant enables the Landlock LSM, includes tun and iptables, and cannot be combined with android or nfs. Android and landlock requests are rejected if routing selects mk3.0. 'kernelExtensions' (mk3.1, android only for now) switches on the selected kernel's loadable modules and kernel tracing (eBPF, kprobes, perf); without it they are disabled, even for root. 'kernelPreview' (mk3.1) selects the preview kernel, the next kernel version offered before it becomes the default; it has the default kernel's features (iptables included), cannot be combined with landlock or nfs, and is rejected if routing selects mk3.0. Together with android it selects the android variant on the preview kernel (tun, iptables and a dedicated egress gateway included); without android it cannot be combined with tun or a dedicated egress gateway. Values: 'enabled' or 'disabled'. Determines which kernel variant the workload runs on. Immutable after creation.
+     */
+    extraArgs?: {
+        [key: string]: string;
+    };
+    /**
+     * Sandbox image to use. Can be a public Blaxel image (e.g., blaxel/base-image:latest) or a custom template image built with 'bl deploy'.
+     */
+    image?: string;
+    /**
+     * Memory allocation in megabytes. Also determines CPU allocation (CPU cores = memory in MB / 2048, e.g., 4096MB = 2 CPUs).
+     */
+    memory?: number;
+    ports?: Ports;
+    /**
+     * Seconds the sandbox gets after a SIGUSR2 to prepare before it goes to standby (scale to zero). The workload can say it is done earlier by writing to $BLAXEL_STANDBY_READY_FILE. Defaults to 0: no signal, immediate standby.
+     */
+    standbyGracePeriodSeconds?: number;
+    /**
+     * Duration in seconds the pod needs to terminate gracefully. Defaults to 0 for immediate termination.
+     */
+    terminationGracePeriodSeconds?: number;
+    /**
+     * Max-age from creation: the sandbox is deleted this long after it is created, regardless of activity (not an idle timeout). Units s, m, h, d, w (e.g., '30m', '24h', '7d', '2w'), minimum '5m'. For idle-based cleanup, use a lifecycle expiration policy of type ttl-idle.
+     */
+    ttl?: string;
+};
+
+/**
+ * A scheduled task that executes a process inside the sandbox at specified times. Stored in the dedicated schedules table (no longer embedded in the sandbox spec).
+ */
+export type SandboxScheduleEntry = {
+    /**
+     * Creation timestamp (read-only).
+     */
+    readonly createdAt?: string;
+    /**
+     * Unique identifier for this schedule within its sandbox. Auto-generated if not provided.
+     */
+    id?: string;
+    input?: SandboxScheduleInput;
+    /**
+     * Maximum number of execution records kept for this schedule. Once reached, recording a new execution deletes the oldest. Defaults to 100.
+     */
+    maxExecutions?: number;
+    /**
+     * Name of the sandbox this schedule belongs to.
+     */
+    readonly sandbox?: string;
+    /**
+     * Type of schedule timing. 'cron' for recurring (5-field expression), 'at' for a specific RFC 3339 datetime, 'sleep' for a duration from now (resolved to 'at' on creation).
+     */
+    type?: 'cron' | 'at' | 'sleep';
+    /**
+     * Timing value. For 'cron': a 5-field cron expression (e.g. '0 8 * * 1-5'). For 'at': an RFC 3339 datetime (e.g. '2026-07-01T09:00:00Z'). For 'sleep': a duration (e.g. '2h', '30m', '7d').
+     */
+    value?: string;
+};
+
+/**
+ * A scheduled task that executes a process inside the sandbox at specified times. Stored in the dedicated schedules table (no longer embedded in the sandbox spec).
+ */
+export type SandboxScheduleEntryWritable = {
+    /**
+     * Unique identifier for this schedule within its sandbox. Auto-generated if not provided.
+     */
+    id?: string;
+    input?: SandboxScheduleInput;
+    /**
+     * Maximum number of execution records kept for this schedule. Once reached, recording a new execution deletes the oldest. Defaults to 100.
+     */
+    maxExecutions?: number;
+    /**
+     * Type of schedule timing. 'cron' for recurring (5-field expression), 'at' for a specific RFC 3339 datetime, 'sleep' for a duration from now (resolved to 'at' on creation).
+     */
+    type?: 'cron' | 'at' | 'sleep';
+    /**
+     * Timing value. For 'cron': a 5-field cron expression (e.g. '0 8 * * 1-5'). For 'at': an RFC 3339 datetime (e.g. '2026-07-01T09:00:00Z'). For 'sleep': a duration (e.g. '2h', '30m', '7d').
+     */
+    value?: string;
+};
+
+/**
+ * Cursor-paginated list of a sandbox's schedule definitions.
+ */
+export type SandboxScheduleEntryList = {
+    /**
+     * Page of schedule definitions.
+     */
+    data?: Array<SandboxScheduleEntry>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of a sandbox's schedule definitions.
+ */
+export type SandboxScheduleEntryListWritable = {
+    /**
+     * Page of schedule definitions.
+     */
+    data?: Array<SandboxScheduleEntryWritable>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * One recorded execution of a sandbox schedule. status and statusCode describe whether the scheduler's process submission was accepted; the scheduler does not wait for the process to finish. Stored in the dedicated scheduleexecutions table.
+ */
+export type SandboxScheduleExecution = {
+    /**
+     * Creation timestamp (read-only).
+     */
+    readonly createdAt?: string;
+    /**
+     * Reason the execution failed, naming the resource that could not be reached. Empty when the command was accepted by the sandbox.
+     */
+    error?: string;
+    /**
+     * RFC 3339 time at which the command was submitted.
+     */
+    executedAt?: string;
+    /**
+     * Unique id of this execution within the schedule.
+     */
+    id?: string;
+    /**
+     * Name of the process started in the sandbox for this execution, used to look up its logs.
+     */
+    processName?: string;
+    /**
+     * Name of the sandbox this execution belongs to.
+     */
+    readonly sandbox?: string;
+    /**
+     * Id of the schedule this execution belongs to.
+     */
+    scheduleId?: string;
+    /**
+     * Whether submitting the process request was accepted. This is not the process completion status.
+     */
+    status?: 'succeeded' | 'failed';
+    /**
+     * HTTP status code returned when the scheduled command was submitted to the sandbox (0 if the sandbox could not be reached). 2xx/3xx means the command was accepted.
+     */
+    statusCode?: number;
+    /**
+     * Process timeout in seconds for this execution. The UI uses it to scope the log view to [executedAt, executedAt+timeout]. 0 when the schedule set no timeout.
+     */
+    timeout?: number;
+};
+
+/**
+ * One recorded execution of a sandbox schedule. status and statusCode describe whether the scheduler's process submission was accepted; the scheduler does not wait for the process to finish. Stored in the dedicated scheduleexecutions table.
+ */
+export type SandboxScheduleExecutionWritable = {
+    /**
+     * Reason the execution failed, naming the resource that could not be reached. Empty when the command was accepted by the sandbox.
+     */
+    error?: string;
+    /**
+     * RFC 3339 time at which the command was submitted.
+     */
+    executedAt?: string;
+    /**
+     * Unique id of this execution within the schedule.
+     */
+    id?: string;
+    /**
+     * Name of the process started in the sandbox for this execution, used to look up its logs.
+     */
+    processName?: string;
+    /**
+     * Id of the schedule this execution belongs to.
+     */
+    scheduleId?: string;
+    /**
+     * Whether submitting the process request was accepted. This is not the process completion status.
+     */
+    status?: 'succeeded' | 'failed';
+    /**
+     * HTTP status code returned when the scheduled command was submitted to the sandbox (0 if the sandbox could not be reached). 2xx/3xx means the command was accepted.
+     */
+    statusCode?: number;
+    /**
+     * Process timeout in seconds for this execution. The UI uses it to scope the log view to [executedAt, executedAt+timeout]. 0 when the schedule set no timeout.
+     */
+    timeout?: number;
+};
+
+/**
+ * Cursor-paginated list of a sandbox's schedule execution history (across all its schedules).
+ */
+export type SandboxScheduleExecutionList = {
+    /**
+     * Page of schedule executions.
+     */
+    data?: Array<SandboxScheduleExecution>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of a sandbox's schedule execution history (across all its schedules).
+ */
+export type SandboxScheduleExecutionListWritable = {
+    /**
+     * Page of schedule executions.
+     */
+    data?: Array<SandboxScheduleExecutionWritable>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Schedule execution counts grouped by submission acceptance status.
+ */
+export type SandboxScheduleExecutionStatusMetrics = {
+    /**
+     * Number of process submissions that were not accepted.
+     */
+    failed?: number;
+    /**
+     * Number of process submissions accepted by the sandbox.
+     */
+    succeeded?: number;
+};
+
+/**
+ * Process execution configuration for a scheduled sandbox task
+ */
+export type SandboxScheduleInput = {
+    /**
+     * Shell command to execute inside the sandbox
+     */
+    command?: string;
+    /**
+     * Environment variables to set for the process. May contain secrets, so values are encrypted at rest and masked in API responses.
+     */
+    env?: {
+        [key: string]: string;
+    };
+    /**
+     * Keep the sandbox alive (disable scale-to-zero) while the process runs. Defaults to true.
+     */
+    keepAlive?: boolean;
+    /**
+     * Optional name for the process (used to retrieve status/logs)
+     */
+    name?: string;
+    /**
+     * Timeout in seconds for the process. Defaults to 600 (10 minutes). Set to 0 for no timeout.
+     */
+    timeout?: number;
+    /**
+     * Working directory for the command
+     */
+    workingDir?: string;
+};
+
+/**
+ * Workspace sandbox scheduling metrics for a UTC minute window. since is inclusive and until is exclusive.
+ */
+export type SandboxScheduleMetrics = {
+    /**
+     * Number of schedule execution submissions in the selected window.
+     */
+    executions?: number;
+    executionsByStatus?: SandboxScheduleExecutionStatusMetrics;
+    /**
+     * Number of active sandboxes in the workspace.
+     */
+    sandboxes?: number;
+    /**
+     * Number of schedules in the workspace.
+     */
+    schedules?: number;
+    /**
+     * Inclusive beginning of the metrics window, normalized to a UTC minute.
+     */
+    since?: string;
+    /**
+     * Exclusive end of the metrics window, normalized to a UTC minute.
+     */
+    until?: string;
+};
+
+/**
+ * A point-in-time snapshot of a sandbox. It is a workspace-level object: it outlives the sandbox it was captured from, and can be restored onto a sandbox or forked into a new sandbox or application on its own.
+ */
+export type SandboxSnapshot = {
+    /**
+     * When the snapshot was created
+     */
+    createdAt: string;
+    /**
+     * Who created the snapshot
+     */
+    createdBy?: string;
+    /**
+     * Identifier of the snapshot, unique in the workspace. Workspace-level routes address the snapshot by it.
+     */
+    readonly id: string;
+    /**
+     * Display name of the snapshot, unique among the snapshots of the sandbox it was captured from. Defaults to the identifier.
+     */
+    name: string;
+    /**
+     * Name of the source sandbox. Kept for compatibility, read source.name instead.
+     */
+    sandboxName?: string;
+    source?: SandboxSnapshotSource;
+    spec?: SandboxSnapshotSpec;
+    /**
+     * Status of the snapshot (pending, ready, failed)
+     */
+    status: string;
+    /**
+     * Workspace owning the snapshot
+     */
+    workspace: string;
+};
+
+/**
+ * A point-in-time snapshot of a sandbox. It is a workspace-level object: it outlives the sandbox it was captured from, and can be restored onto a sandbox or forked into a new sandbox or application on its own.
+ */
+export type SandboxSnapshotWritable = {
+    /**
+     * When the snapshot was created
+     */
+    createdAt: string;
+    /**
+     * Who created the snapshot
+     */
+    createdBy?: string;
+    /**
+     * Display name of the snapshot, unique among the snapshots of the sandbox it was captured from. Defaults to the identifier.
+     */
+    name: string;
+    /**
+     * Name of the source sandbox. Kept for compatibility, read source.name instead.
+     */
+    sandboxName?: string;
+    source?: SandboxSnapshotSourceWritable;
+    spec?: SandboxSnapshotSpec;
+    /**
+     * Status of the snapshot (pending, ready, failed)
+     */
+    status: string;
+    /**
+     * Workspace owning the snapshot
+     */
+    workspace: string;
+};
+
+/**
+ * Cursor-paginated list of snapshots. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type SandboxSnapshotList = {
+    /**
+     * Page of snapshots.
+     */
+    data?: Array<SandboxSnapshot>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of snapshots. Returned starting with API version 2026-04-28; older API versions return a bare array.
+ */
+export type SandboxSnapshotListWritable = {
+    /**
+     * Page of snapshots.
+     */
+    data?: Array<SandboxSnapshotWritable>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Request body for creating a snapshot. The source object is required at the root endpoint and implied by the path on the nested one.
+ */
+export type SandboxSnapshotRequest = {
+    /**
+     * Display name of the snapshot, unique among the snapshots of the sandbox it is captured from; the same name may be reused on another sandbox. Defaults to the snapshot identifier when absent.
+     */
+    name?: string;
+    source?: SandboxSnapshotSource;
+};
+
+/**
+ * Request body for creating a snapshot. The source object is required at the root endpoint and implied by the path on the nested one.
+ */
+export type SandboxSnapshotRequestWritable = {
+    /**
+     * Display name of the snapshot, unique among the snapshots of the sandbox it is captured from; the same name may be reused on another sandbox. Defaults to the snapshot identifier when absent.
+     */
+    name?: string;
+    source?: SandboxSnapshotSourceWritable;
+};
+
+/**
+ * The object a snapshot was captured from.
+ */
+export type SandboxSnapshotSource = {
+    /**
+     * Whether the source object has since been deleted. The snapshot stays usable, the link is only kept for context.
+     */
+    readonly deleted?: boolean;
+    /**
+     * Kind of the object the snapshot was captured from. Defaults to sandbox, the only kind that can be captured today.
+     */
+    kind?: 'sandbox';
+    /**
+     * Name of the object the snapshot was captured from
+     */
+    name: string;
+};
+
+/**
+ * The object a snapshot was captured from.
+ */
+export type SandboxSnapshotSourceWritable = {
+    /**
+     * Kind of the object the snapshot was captured from. Defaults to sandbox, the only kind that can be captured today.
+     */
+    kind?: 'sandbox';
+    /**
+     * Name of the object the snapshot was captured from
+     */
+    name: string;
+};
+
+/**
+ * The configuration a snapshot carries, so a sandbox or an application can be created from it once its source object is gone.
+ */
+export type SandboxSnapshotSpec = {
+    /**
+     * Infrastructure generation the snapshot was captured on. A snapshot only restores on the generation it came from.
+     */
+    generation?: 'mk2' | 'mk3';
+    /**
+     * Image the source object ran
+     */
+    image?: string;
+    /**
+     * Memory in MB the source object ran with
+     */
+    memory?: number;
+    ports?: Ports;
+    /**
+     * Region holding the snapshot. Restores and forks land in it.
+     */
+    region?: string;
+    volumes?: VolumeAttachments;
+};
+
+export type SandboxSnapshots = Array<SandboxSnapshot>;
+
+export type SandboxSnapshotsWritable = Array<SandboxSnapshotWritable>;
 
 /**
  * Configuration for a sandbox including its image, memory, ports, region, and lifecycle policies
@@ -3288,12 +4724,90 @@ export type SandboxSpec = {
     region?: string;
     runtime?: SandboxRuntime;
     volumes?: VolumeAttachments;
+    /**
+     * VPC name for the sandbox. Defaults to "default" when absent.
+     */
+    vpc?: string;
+};
+
+/**
+ * Configuration for a sandbox including its image, memory, ports, region, and lifecycle policies
+ */
+export type SandboxSpecWritable = {
+    /**
+     * When false, the sandbox is disabled and will not accept connections
+     */
+    enabled?: boolean;
+    lifecycle?: SandboxLifecycle;
+    network?: SandboxNetwork;
+    /**
+     * Region where the sandbox should be created (e.g. us-pdx-1, eu-lon-1). If not specified, defaults to the region closest to the user.
+     */
+    region?: string;
+    runtime?: SandboxRuntimeWritable;
+    volumes?: VolumeAttachments;
+    /**
+     * VPC name for the sandbox. Defaults to "default" when absent.
+     */
+    vpc?: string;
+};
+
+/**
+ * Workspace secret, referenced from proxy routing as {{SECRET:name}}. Values are write-only and can never be read back. Every upsert stores a new immutable version and the latest one is resolved at runtime, only for requests to its destinations.
+ */
+export type Secret = {
+    /**
+     * The date and time when the secret was first created
+     */
+    readonly createdAt?: string;
+    /**
+     * Destinations the secret resolves for, same syntax as routing destinations: a host, optionally followed by a path glob. The secret is never substituted toward any other destination.
+     */
+    destinations: Array<string>;
+    /**
+     * Case-sensitive secret name
+     */
+    name: string;
+    /**
+     * Delivery of the latest change to every region. Absent once every region applied it; PENDING while a region has not yet; DEGRADED when a region has been behind for more than 15 minutes; DELETING for a deleted secret not yet removed from every region.
+     */
+    status?: 'PENDING' | 'DEGRADED' | 'DELETING';
+    /**
+     * The date and time of the latest version
+     */
+    readonly updatedAt?: string;
+    /**
+     * Secret value. Write-only, never returned by the API
+     */
+    value?: string;
+};
+
+/**
+ * Workspace secret, referenced from proxy routing as {{SECRET:name}}. Values are write-only and can never be read back. Every upsert stores a new immutable version and the latest one is resolved at runtime, only for requests to its destinations.
+ */
+export type SecretWritable = {
+    /**
+     * Destinations the secret resolves for, same syntax as routing destinations: a host, optionally followed by a path glob. The secret is never substituted toward any other destination.
+     */
+    destinations: Array<string>;
+    /**
+     * Case-sensitive secret name
+     */
+    name: string;
+    /**
+     * Delivery of the latest change to every region. Absent once every region applied it; PENDING while a region has not yet; DEGRADED when a region has been behind for more than 15 minutes; DELETING for a deleted secret not yet removed from every region.
+     */
+    status?: 'PENDING' | 'DEGRADED' | 'DELETING';
+    /**
+     * Secret value. Write-only, never returned by the API
+     */
+    value?: string;
 };
 
 /**
  * Deployment status of a resource deployed on Blaxel
  */
-export type Status = 'DELETING' | 'TERMINATED' | 'FAILED' | 'DEACTIVATED' | 'DEACTIVATING' | 'UPLOADING' | 'BUILDING' | 'DEPLOYING' | 'DEPLOYED' | 'BUILT';
+export type Status = 'DELETING' | 'TERMINATED' | 'FAILED' | 'DEACTIVATED' | 'DEACTIVATING' | 'UPLOADING' | 'BUILDING' | 'DEPLOYING' | 'DEPLOYED' | 'BUILT' | 'ARCHIVING' | 'ARCHIVED' | 'UNARCHIVING';
 
 /**
  * Blaxel template
@@ -3376,7 +4890,7 @@ export type TemplateVariable = {
 };
 
 /**
- * Time fields for Persistance
+ * Time fields for Persistence
  */
 export type TimeFields = {
     /**
@@ -3399,7 +4913,7 @@ export type Trigger = {
      */
     enabled?: boolean;
     /**
-     * The id of the trigger
+     * Identifier of the trigger. Optional — the server auto-generates a unique id when one is not provided, and disambiguates duplicates within a resource.
      */
     id?: string;
     /**
@@ -3418,7 +4932,7 @@ export type TriggerWritable = {
      */
     enabled?: boolean;
     /**
-     * The id of the trigger
+     * Identifier of the trigger. Optional — the server auto-generates a unique id when one is not provided, and disambiguates duplicates within a resource.
      */
     id?: string;
     /**
@@ -3459,6 +4973,10 @@ export type TriggerConfiguration = {
      * The tasks configuration of the cronjob
      */
     tasks?: Array<TriggerConfigurationTask>;
+    /**
+     * Where this trigger's task list is stored (server-managed)
+     */
+    readonly tasksRef?: string;
     /**
      * The timeout in seconds for async triggers (max 900s, MK3 only)
      */
@@ -3567,12 +5085,12 @@ export type Volume = {
 export type VolumeWritable = {
     events?: CoreEventsWritable;
     metadata: MetadataWritable;
-    spec: VolumeSpecWritable;
+    spec: VolumeSpec;
     state?: VolumeStateWritable;
 };
 
 /**
- * Configuration for attaching a persistent volume to a sandbox at a specific filesystem path
+ * Configuration for attaching a volume to a sandbox at a specific filesystem path. Defaults to a persistent volume; set type to "ephemeral" for disk-backed scratch space created with the sandbox and destroyed when it stops.
  */
 export type VolumeAttachment = {
     /**
@@ -3580,43 +5098,51 @@ export type VolumeAttachment = {
      */
     mountPath?: string;
     /**
-     * Name of the volume resource to attach (must exist in the same workspace and region)
+     * For persistent volumes, the name of the volume resource to attach (must exist in the same workspace and region). For ephemeral volumes, an identifier used to reference the volume internally.
      */
     name?: string;
     /**
      * If true, the volume is mounted read-only and cannot be modified by the sandbox
      */
     readOnly?: boolean;
+    /**
+     * Storage capacity in megabytes. Required for ephemeral volumes, ignored for persistent volumes.
+     */
+    sizeMb?: number;
+    /**
+     * Type of volume. Defaults to "persistent" (an existing volume resource). Use "ephemeral" for temporary disk-backed storage created with the sandbox.
+     */
+    type?: 'persistent' | 'ephemeral';
 };
 
 export type VolumeAttachments = Array<VolumeAttachment>;
 
 /**
- * Immutable volume configuration set at creation time (size and region cannot be changed after creation)
+ * Cursor-paginated list of volumes. Returned starting with API version 2026-04-28; older API versions return a bare array. Items use the lite shape (no inline event history).
  */
-export type VolumeSpec = {
+export type VolumeList = {
     /**
-     * The internal infrastructure resource identifier for this volume
+     * Page of volumes.
      */
-    readonly infrastructureId?: string;
+    data?: Array<LiteVolume>;
+    meta?: PaginationMeta;
+};
+
+/**
+ * Cursor-paginated list of volumes. Returned starting with API version 2026-04-28; older API versions return a bare array. Items use the lite shape (no inline event history).
+ */
+export type VolumeListWritable = {
     /**
-     * Deployment region for the volume (e.g., us-pdx-1, eu-lon-1). Must match the region of sandboxes it attaches to.
+     * Page of volumes.
      */
-    region?: string;
-    /**
-     * Storage capacity in megabytes. Can be increased after creation but not decreased.
-     */
-    size?: number;
-    /**
-     * Volume template to initialize from, with optional revision (e.g., "mytemplate:1" or "mytemplate:latest")
-     */
-    template?: string;
+    data?: Array<LiteVolumeWritable>;
+    meta?: PaginationMeta;
 };
 
 /**
  * Immutable volume configuration set at creation time (size and region cannot be changed after creation)
  */
-export type VolumeSpecWritable = {
+export type VolumeSpec = {
     /**
      * Deployment region for the volume (e.g., us-pdx-1, eu-lon-1). Must match the region of sandboxes it attaches to.
      */
@@ -3788,6 +5314,10 @@ export type Workspace = TimeFields & OwnerFields & {
      */
     accountId?: string;
     /**
+     * Baseten team this workspace was provisioned for; absent on native workspaces
+     */
+    readonly basetenTeamId?: string;
+    /**
      * Workspace display name
      */
     displayName?: string;
@@ -3795,6 +5325,7 @@ export type Workspace = TimeFields & OwnerFields & {
      * Group-to-role mappings for directory sync (SCIM) group membership
      */
     groupMappings?: Array<GroupWorkspaceMapping>;
+    hipaaInfo?: WorkspaceHipaaInfo;
     /**
      * Autogenerated unique workspace id
      */
@@ -3808,6 +5339,12 @@ export type Workspace = TimeFields & OwnerFields & {
      * Workspace write region
      */
     region?: string;
+    /**
+     * Per-resource counts (agents, functions, models, sandboxes, policies, jobs, volumes, drives, volumetemplates, integrationconnections, previews, customdomains, serviceaccounts, images). Only populated when GetWorkspace is called with ?countResources=true.
+     */
+    readonly resourceCounts?: {
+        [key: string]: number;
+    };
     runtime?: WorkspaceRuntime;
     /**
      * Workspace status (created, account_binded, account_configured, workspace_configured, ready, error)
@@ -3835,6 +5372,7 @@ export type WorkspaceWritable = TimeFields & OwnerFields & {
      * Group-to-role mappings for directory sync (SCIM) group membership
      */
     groupMappings?: Array<GroupWorkspaceMapping>;
+    hipaaInfo?: WorkspaceHipaaInfoWritable;
     labels?: MetadataLabels;
     /**
      * Workspace name
@@ -3870,6 +5408,56 @@ export type WorkspaceAvailability = {
 };
 
 /**
+ * HIPAA compliance state for a workspace. `accountEnabled` mirrors the account-level `hipaa_compliance` addon (set server-side from operator tooling and Stripe billing events). `unsafe` records a per-workspace opt-out toggled from workspace settings; absent when the account does not have the addon.
+ */
+export type WorkspaceHipaaInfo = {
+    /**
+     * True when the parent account has the HIPAA compliance addon active. Set server-side from operator tooling and Stripe billing events; cannot be changed from workspace settings.
+     */
+    accountEnabled?: boolean;
+    unsafe?: WorkspaceHipaaUnsafe;
+};
+
+/**
+ * HIPAA compliance state for a workspace. `accountEnabled` mirrors the account-level `hipaa_compliance` addon (set server-side from operator tooling and Stripe billing events). `unsafe` records a per-workspace opt-out toggled from workspace settings; absent when the account does not have the addon.
+ */
+export type WorkspaceHipaaInfoWritable = {
+    /**
+     * True when the parent account has the HIPAA compliance addon active. Set server-side from operator tooling and Stripe billing events; cannot be changed from workspace settings.
+     */
+    accountEnabled?: boolean;
+    unsafe?: WorkspaceHipaaUnsafeWritable;
+};
+
+/**
+ * Per-workspace HIPAA opt-out record. Toggled from workspace settings; the backend stamps `updatedBy` and `updatedAt`.
+ */
+export type WorkspaceHipaaUnsafe = {
+    /**
+     * True marks this workspace as HIPAA-unsafe (NOT compliant), overriding the account-level addon. False marks the workspace as HIPAA compliant.
+     */
+    enabled?: boolean;
+    /**
+     * RFC3339 timestamp when the opt-out was last toggled. Stamped server-side.
+     */
+    readonly updatedAt?: string;
+    /**
+     * User id (sub) of the actor that last toggled this opt-out. Stamped server-side.
+     */
+    readonly updatedBy?: string;
+};
+
+/**
+ * Per-workspace HIPAA opt-out record. Toggled from workspace settings; the backend stamps `updatedBy` and `updatedAt`.
+ */
+export type WorkspaceHipaaUnsafeWritable = {
+    /**
+     * True marks this workspace as HIPAA-unsafe (NOT compliant), overriding the account-level addon. False marks the workspace as HIPAA compliant.
+     */
+    enabled?: boolean;
+};
+
+/**
  * Runtime configuration for the workspace infrastructure
  */
 export type WorkspaceRuntime = {
@@ -3877,6 +5465,17 @@ export type WorkspaceRuntime = {
      * Infrastructure generation version for the workspace (affects available features and deployment behavior)
      */
     generation?: string;
+    sandbox?: WorkspaceSandboxSettings;
+};
+
+/**
+ * Workspace-wide sandbox configuration that applies to all sandbox deployments in the workspace.
+ */
+export type WorkspaceSandboxSettings = {
+    /**
+     * When true, sandbox deployments in this workspace set SANDBOX_DISABLE_PROCESS_LOGGING=true to disable per-process stdout/stderr logging. Requires sandbox-api v0.2.28+.
+     */
+    disableProcessLogging?: boolean;
 };
 
 /**
@@ -3908,6 +5507,10 @@ export type WorkspaceUser = {
      */
     given_name?: string;
     /**
+     * Whether the user has at least one verified MFA factor. Omitted when the caller is not entitled to see it (only workspace admins and owners see other members' MFA status) and for pending invitations, which have no account yet.
+     */
+    mfa_enabled?: boolean;
+    /**
      * Workspace user role
      */
     role?: string;
@@ -3921,10 +5524,79 @@ export type WorkspaceUser = {
     sub?: string;
 };
 
+/**
+ * API version (e.g., 2026-04-16). Defaults to the earliest stable version if omitted. See https://docs.blaxel.ai/api-reference/introduction#api-versioning.
+ */
+export type BlaxelVersion = string;
+
+/**
+ * Filter resources by metadata.externalId. When set, only resources matching this caller-owned external ID are returned.
+ */
+export type ExternalIdFilter = string;
+
+/**
+ * Comma-separated list of statuses to filter on (e.g. `DEPLOYED,FAILED`). Values are case-insensitive; unknown values are rejected with a 400. Selecting every status is equivalent to omitting the parameter. Bound into the cursor fingerprint so a cursor opened with one selection cannot be reused with another. Filtering itself requires the 2026-04-28 Blaxel-Version (the paginated listing); on earlier versions the value is still validated but the listing is unfiltered, except for sandboxes where it is applied on every version.
+ */
+export type ListingStatus = string;
+
+/**
+ * Start from a known pagination boundary. `end` is only supported for `createdAt` listings (asc or desc) and returns the tail page directly without walking every cursor from the first page.
+ */
+export type PaginationAnchor = 'end';
+
+/**
+ * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+ */
+export type PaginationCursor = string;
+
+/**
+ * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+ */
+export type PaginationLimit = number;
+
+/**
+ * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+ */
+export type PaginationQuery = string;
+
+/**
+ * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+ */
+export type PaginationSort = 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+
 export type ListAgentsData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Start from a known pagination boundary. `end` is only supported for `createdAt` listings (asc or desc) and returns the tail page directly without walking every cursor from the first page.
+         */
+        anchor?: 'end';
+        /**
+         * Filter resources by metadata.externalId. When set, only resources matching this caller-owned external ID are returned.
+         */
+        externalId?: string;
+        /**
+         * Comma-separated list of statuses to filter on (e.g. `DEPLOYED,FAILED`). Values are case-insensitive; unknown values are rejected with a 400. Selecting every status is equivalent to omitting the parameter. Bound into the cursor fingerprint so a cursor opened with one selection cannot be reused with another. Filtering itself requires the 2026-04-28 Blaxel-Version (the paginated listing); on earlier versions the value is still validated but the listing is unfiltered, except for sandboxes where it is applied on every version.
+         */
+        status?: string;
+    };
     url: '/agents';
 };
 
@@ -3949,7 +5621,7 @@ export type ListAgentsResponses = {
     /**
      * successful operation
      */
-    200: Array<Agent>;
+    200: AgentList;
 };
 
 export type ListAgentsResponse = ListAgentsResponses[keyof ListAgentsResponses];
@@ -4045,12 +5717,7 @@ export type GetAgentData = {
          */
         agentName: string;
     };
-    query?: {
-        /**
-         * Show secret values (requires workspace admin role)
-         */
-        show_secrets?: boolean;
-    };
+    query?: never;
     url: '/agents/{agentName}';
 };
 
@@ -4150,6 +5817,293 @@ export type ListAgentRevisionsResponses = {
 };
 
 export type ListAgentRevisionsResponse = ListAgentRevisionsResponses[keyof ListAgentRevisionsResponses];
+
+export type ListApplicationsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Start from a known pagination boundary. `end` is only supported for `createdAt` listings (asc or desc) and returns the tail page directly without walking every cursor from the first page.
+         */
+        anchor?: 'end';
+        /**
+         * Comma-separated list of statuses to filter on (e.g. `DEPLOYED,FAILED`). Values are case-insensitive; unknown values are rejected with a 400. Selecting every status is equivalent to omitting the parameter. Bound into the cursor fingerprint so a cursor opened with one selection cannot be reused with another. Filtering itself requires the 2026-04-28 Blaxel-Version (the paginated listing); on earlier versions the value is still validated but the listing is unfiltered, except for sandboxes where it is applied on every version.
+         */
+        status?: string;
+    };
+    url: '/applications';
+};
+
+export type ListApplicationsErrors = {
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions to list applications
+     */
+    403: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type ListApplicationsError = ListApplicationsErrors[keyof ListApplicationsErrors];
+
+export type ListApplicationsResponses = {
+    /**
+     * successful operation
+     */
+    200: ApplicationList;
+};
+
+export type ListApplicationsResponse = ListApplicationsResponses[keyof ListApplicationsResponses];
+
+export type CreateApplicationData = {
+    body: ApplicationWritable;
+    path?: never;
+    query?: never;
+    url: '/applications';
+};
+
+export type CreateApplicationErrors = {
+    /**
+     * Bad request - Invalid application configuration
+     */
+    400: _Error;
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions to create applications
+     */
+    403: _Error;
+    /**
+     * Conflict - Application with this name already exists
+     */
+    409: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type CreateApplicationError = CreateApplicationErrors[keyof CreateApplicationErrors];
+
+export type CreateApplicationResponses = {
+    /**
+     * successful operation
+     */
+    200: Application;
+};
+
+export type CreateApplicationResponse = CreateApplicationResponses[keyof CreateApplicationResponses];
+
+export type DeleteApplicationData = {
+    body?: never;
+    path: {
+        /**
+         * Unique name identifier of the application
+         */
+        applicationName: string;
+    };
+    query?: never;
+    url: '/applications/{applicationName}';
+};
+
+export type DeleteApplicationErrors = {
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions to delete this application
+     */
+    403: _Error;
+    /**
+     * Not found - Application does not exist
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type DeleteApplicationError = DeleteApplicationErrors[keyof DeleteApplicationErrors];
+
+export type DeleteApplicationResponses = {
+    /**
+     * successful operation
+     */
+    200: Application;
+};
+
+export type DeleteApplicationResponse = DeleteApplicationResponses[keyof DeleteApplicationResponses];
+
+export type GetApplicationData = {
+    body?: never;
+    path: {
+        /**
+         * Unique name identifier of the application
+         */
+        applicationName: string;
+    };
+    query?: never;
+    url: '/applications/{applicationName}';
+};
+
+export type GetApplicationErrors = {
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions to view this application
+     */
+    403: _Error;
+    /**
+     * Not found - Application does not exist
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type GetApplicationError = GetApplicationErrors[keyof GetApplicationErrors];
+
+export type GetApplicationResponses = {
+    /**
+     * successful operation
+     */
+    200: Application;
+};
+
+export type GetApplicationResponse = GetApplicationResponses[keyof GetApplicationResponses];
+
+export type UpdateApplicationData = {
+    body: ApplicationWritable;
+    path: {
+        /**
+         * Unique name identifier of the application
+         */
+        applicationName: string;
+    };
+    query?: never;
+    url: '/applications/{applicationName}';
+};
+
+export type UpdateApplicationErrors = {
+    /**
+     * Bad request - Invalid application configuration
+     */
+    400: _Error;
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions to update this application
+     */
+    403: _Error;
+    /**
+     * Not found - Application does not exist
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type UpdateApplicationError = UpdateApplicationErrors[keyof UpdateApplicationErrors];
+
+export type UpdateApplicationResponses = {
+    /**
+     * successful operation
+     */
+    200: Application;
+};
+
+export type UpdateApplicationResponse = UpdateApplicationResponses[keyof UpdateApplicationResponses];
+
+export type CreateApplicationCustomDomainData = {
+    body: CustomDomainWritable;
+    path: {
+        /**
+         * Name of the application
+         */
+        applicationName: string;
+    };
+    query?: never;
+    url: '/applications/{applicationName}/customdomains';
+};
+
+export type CreateApplicationCustomDomainResponses = {
+    /**
+     * successful operation
+     */
+    200: CustomDomain;
+};
+
+export type CreateApplicationCustomDomainResponse = CreateApplicationCustomDomainResponses[keyof CreateApplicationCustomDomainResponses];
+
+export type ListApplicationRevisionsData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the application
+         */
+        applicationName: string;
+    };
+    query?: never;
+    url: '/applications/{applicationName}/revisions';
+};
+
+export type ListApplicationRevisionsResponses = {
+    /**
+     * successful operation
+     */
+    200: Array<AppRevision>;
+};
+
+export type ListApplicationRevisionsResponse = ListApplicationRevisionsResponses[keyof ListApplicationRevisionsResponses];
+
+export type GetChangelogData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/changelog';
+};
+
+export type GetChangelogResponses = {
+    /**
+     * Latest changelog entries
+     */
+    200: ChangelogResponse;
+};
+
+export type GetChangelogResponse = GetChangelogResponses[keyof GetChangelogResponses];
 
 export type GetConfigurationData = {
     body?: never;
@@ -4262,6 +6216,107 @@ export type UpdateCustomDomainResponses = {
 
 export type UpdateCustomDomainResponse = UpdateCustomDomainResponses[keyof UpdateCustomDomainResponses];
 
+export type ListCustomDomainSharesData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the custom domain
+         */
+        domainName: string;
+    };
+    query?: never;
+    url: '/customdomains/{domainName}/share';
+};
+
+export type ListCustomDomainSharesErrors = {
+    /**
+     * custom domain not found
+     */
+    404: unknown;
+};
+
+export type ListCustomDomainSharesResponses = {
+    /**
+     * successful operation
+     */
+    200: Array<CustomDomainShareTarget>;
+};
+
+export type ListCustomDomainSharesResponse = ListCustomDomainSharesResponses[keyof ListCustomDomainSharesResponses];
+
+export type ShareCustomDomainData = {
+    body: {
+        /**
+         * Name of the workspace to share the domain with, or "account" to share with every workspace of the account.
+         */
+        targetWorkspace: string;
+    };
+    path: {
+        /**
+         * Name of the custom domain
+         */
+        domainName: string;
+    };
+    query?: never;
+    url: '/customdomains/{domainName}/share';
+};
+
+export type ShareCustomDomainErrors = {
+    /**
+     * invalid request
+     */
+    400: unknown;
+    /**
+     * custom domain not found
+     */
+    404: unknown;
+    /**
+     * custom domain conflict in target workspace
+     */
+    409: unknown;
+};
+
+export type ShareCustomDomainResponses = {
+    /**
+     * successful operation
+     */
+    200: CustomDomain;
+};
+
+export type ShareCustomDomainResponse = ShareCustomDomainResponses[keyof ShareCustomDomainResponses];
+
+export type UnshareCustomDomainData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the custom domain
+         */
+        domainName: string;
+        /**
+         * Name of the target workspace, or "account" for an account-wide share.
+         */
+        targetWorkspace: string;
+    };
+    query?: never;
+    url: '/customdomains/{domainName}/share/{targetWorkspace}';
+};
+
+export type UnshareCustomDomainErrors = {
+    /**
+     * custom domain or share not found
+     */
+    404: unknown;
+};
+
+export type UnshareCustomDomainResponses = {
+    /**
+     * successful operation
+     */
+    200: CustomDomain;
+};
+
+export type UnshareCustomDomainResponse = UnshareCustomDomainResponses[keyof UnshareCustomDomainResponses];
+
 export type VerifyCustomDomainData = {
     body?: never;
     path: {
@@ -4286,7 +6341,36 @@ export type VerifyCustomDomainResponse = VerifyCustomDomainResponses[keyof Verif
 export type ListDrivesData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Start from a known pagination boundary. `end` is only supported for `createdAt` listings (asc or desc) and returns the tail page directly without walking every cursor from the first page.
+         */
+        anchor?: 'end';
+        /**
+         * Filter drives by external ID. When set, only drives matching this caller-owned identifier are returned.
+         */
+        externalId?: string;
+        /**
+         * Comma-separated list of statuses to filter on (e.g. `DEPLOYED,FAILED`). Values are case-insensitive; unknown values are rejected with a 400. Selecting every status is equivalent to omitting the parameter. Bound into the cursor fingerprint so a cursor opened with one selection cannot be reused with another. Filtering itself requires the 2026-04-28 Blaxel-Version (the paginated listing); on earlier versions the value is still validated but the listing is unfiltered, except for sandboxes where it is applied on every version.
+         */
+        status?: string;
+    };
     url: '/drives';
 };
 
@@ -4301,7 +6385,7 @@ export type ListDrivesResponses = {
     /**
      * successful operation
      */
-    200: Array<Drive>;
+    200: DriveList;
 };
 
 export type ListDrivesResponse = ListDrivesResponses[keyof ListDrivesResponses];
@@ -4315,10 +6399,16 @@ export type CreateDriveData = {
 
 export type CreateDriveErrors = {
     /**
+     * Bad Request - Invalid drive, such as a missing spec or a region that does not hold drives
+     */
+    400: _Error;
+    /**
      * Unauthorized
      */
     401: unknown;
 };
+
+export type CreateDriveError = CreateDriveErrors[keyof CreateDriveErrors];
 
 export type CreateDriveResponses = {
     /**
@@ -4356,6 +6446,7 @@ export type DeleteDriveResponses = {
     200: {
         message?: string;
         name?: string;
+        status?: string;
     };
 };
 
@@ -4456,6 +6547,100 @@ export type CreateDriveAccessTokenResponses = {
 
 export type CreateDriveAccessTokenResponse = CreateDriveAccessTokenResponses[keyof CreateDriveAccessTokenResponses];
 
+export type DeleteDriveFolderData = {
+    body?: never;
+    path: {
+        driveName: string;
+    };
+    query: {
+        /**
+         * Relative folder path ending in a slash, for example documents/reports/.
+         */
+        path: string;
+    };
+    url: '/drives/{driveName}/folders';
+};
+
+export type DeleteDriveFolderErrors = {
+    /**
+     * Invalid folder path
+     */
+    400: unknown;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Insufficient permissions, protected path, or drives feature disabled
+     */
+    403: unknown;
+    /**
+     * Drive not found
+     */
+    404: unknown;
+    /**
+     * Drive unavailable or requested path is not a folder
+     */
+    409: unknown;
+    /**
+     * Storage unavailable or deletion incomplete; retry to finish cleanup
+     */
+    502: unknown;
+    /**
+     * Deletion timed out and may be partially complete; retry to finish cleanup
+     */
+    504: unknown;
+};
+
+export type DeleteDriveFolderResponses = {
+    /**
+     * Folder and its contents deleted, or folder already absent
+     */
+    204: void;
+};
+
+export type DeleteDriveFolderResponse = DeleteDriveFolderResponses[keyof DeleteDriveFolderResponses];
+
+export type GetDriveByExternalIdData = {
+    body?: never;
+    path: {
+        /**
+         * Caller-owned external identifier for the drive
+         */
+        externalId: string;
+    };
+    query?: never;
+    url: '/drives/by-external-id/{externalId}';
+};
+
+export type GetDriveByExternalIdErrors = {
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Forbidden - Insufficient permissions to view drives
+     */
+    403: unknown;
+    /**
+     * Drive not found
+     */
+    404: unknown;
+    /**
+     * Internal server error
+     */
+    500: unknown;
+};
+
+export type GetDriveByExternalIdResponses = {
+    /**
+     * successful operation
+     */
+    200: Drive;
+};
+
+export type GetDriveByExternalIdResponse = GetDriveByExternalIdResponses[keyof GetDriveByExternalIdResponses];
+
 export type GetDriveJwksData = {
     body?: never;
     path?: never;
@@ -4491,6 +6676,22 @@ export type ListAllEgressGatewaysResponses = {
 };
 
 export type ListAllEgressGatewaysResponse = ListAllEgressGatewaysResponses[keyof ListAllEgressGatewaysResponses];
+
+export type GetEgressGatewayUsageData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/egressgateways/usage';
+};
+
+export type GetEgressGatewayUsageResponses = {
+    /**
+     * successful operation
+     */
+    200: EgressGatewayUsage;
+};
+
+export type GetEgressGatewayUsageResponse = GetEgressGatewayUsageResponses[keyof GetEgressGatewayUsageResponses];
 
 export type ListAllEgressIpsData = {
     body?: never;
@@ -4602,7 +6803,36 @@ export type TestFeatureFlagResponse = TestFeatureFlagResponses[keyof TestFeature
 export type ListFunctionsData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Start from a known pagination boundary. `end` is only supported for `createdAt` listings (asc or desc) and returns the tail page directly without walking every cursor from the first page.
+         */
+        anchor?: 'end';
+        /**
+         * Filter resources by metadata.externalId. When set, only resources matching this caller-owned external ID are returned.
+         */
+        externalId?: string;
+        /**
+         * Comma-separated list of statuses to filter on (e.g. `DEPLOYED,FAILED`). Values are case-insensitive; unknown values are rejected with a 400. Selecting every status is equivalent to omitting the parameter. Bound into the cursor fingerprint so a cursor opened with one selection cannot be reused with another. Filtering itself requires the 2026-04-28 Blaxel-Version (the paginated listing); on earlier versions the value is still validated but the listing is unfiltered, except for sandboxes where it is applied on every version.
+         */
+        status?: string;
+    };
     url: '/functions';
 };
 
@@ -4627,7 +6857,7 @@ export type ListFunctionsResponses = {
     /**
      * successful operation
      */
-    200: Array<_Function>;
+    200: FunctionList;
 };
 
 export type ListFunctionsResponse = ListFunctionsResponses[keyof ListFunctionsResponses];
@@ -4723,12 +6953,7 @@ export type GetFunctionData = {
          */
         functionName: string;
     };
-    query?: {
-        /**
-         * Show secret values (requires workspace admin role)
-         */
-        show_secrets?: boolean;
-    };
+    query?: never;
     url: '/functions/{functionName}';
 };
 
@@ -4832,7 +7057,16 @@ export type ListFunctionRevisionsResponse = ListFunctionRevisionsResponses[keyof
 export type CleanupImagesData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Only report the image tags a cleanup would delete, without deleting anything.
+         */
+        dryRun?: boolean;
+        /**
+         * Never delete the most recently created tag of each image, so no image is removed completely.
+         */
+        keepLatest?: boolean;
+    };
     url: '/images';
 };
 
@@ -4842,13 +7076,46 @@ export type CleanupImagesResponses = {
      */
     200: {
         /**
-         * Number of images deleted
+         * Number of image tags deleted (with dryRun, to delete)
          */
         deleted?: number;
+        /**
+         * True when the cleanup stopped on its time limit before every unused image was deleted. Call it again to continue.
+         */
+        hasMore?: boolean;
+        /**
+         * Images the cleanup deleted tags from (with dryRun, would delete tags from)
+         */
+        images?: Array<{
+            /**
+             * True when no tag is left, so the image is removed completely
+             */
+            fullyRemoved?: boolean;
+            /**
+             * Number of tags the image keeps
+             */
+            keptTags?: number;
+            /**
+             * Image name
+             */
+            name?: string;
+            /**
+             * Image resource type
+             */
+            resourceType?: string;
+            /**
+             * Tags deleted (with dryRun, to delete)
+             */
+            tags?: Array<string>;
+        }>;
         /**
          * Result message
          */
         message?: string;
+        /**
+         * Number of unused images left for a next call
+         */
+        remaining?: number;
     };
 };
 
@@ -4857,7 +7124,15 @@ export type CleanupImagesResponse = CleanupImagesResponses[keyof CleanupImagesRe
 export type ListImagesData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        cursor?: string;
+        limit?: number;
+        sort?: string;
+        /**
+         * Case-sensitive name prefix. Selects name order.
+         */
+        q?: string;
+    };
     url: '/images';
 };
 
@@ -4865,7 +7140,10 @@ export type ListImagesResponses = {
     /**
      * successful operation
      */
-    200: Array<Image>;
+    200: {
+        data: Array<ImageSummary>;
+        meta: PaginationMeta;
+    };
 };
 
 export type ListImagesResponse = ListImagesResponses[keyof ListImagesResponses];
@@ -4873,13 +7151,21 @@ export type ListImagesResponse = ListImagesResponses[keyof ListImagesResponses];
 export type CreateImageData = {
     body: {
         /**
+         * Docker configuration JSON containing credentials for the source registry.
+         */
+        dockerConfig?: string;
+        /**
          * Runtime generation (e.g., mk3). Defaults to mk3 if not specified.
          */
         generation?: string;
         /**
-         * A pre-built Docker image reference (e.g., docker.io/myorg/myimage:latest). When provided, the build step is skipped and the image is used directly as the source for the resource runtime.
+         * A pre-built Docker image reference (e.g., docker.io/myorg/myimage:latest). References with a registry hostname start an asynchronous import that downloads and converts the image for the resource runtime.
          */
         image?: string;
+        /**
+         * Memory for the registry import worker in MiB. Only supported when image is a registry reference. When omitted, the platform default is used.
+         */
+        memoryMb?: number;
         /**
          * Name of the image to build
          */
@@ -4888,6 +7174,14 @@ export type CreateImageData = {
          * Resource type (agent, function, sandbox, job)
          */
         resourceType: string;
+        /**
+         * Tag for the imported image. Only supported when image is a registry reference. When omitted, a tag is derived from the build inputs. Tags are immutable, so a tag that already exists is rejected. latest, pending and failed are reserved.
+         */
+        tag?: string;
+        /**
+         * Temporary scratch disk for the registry import worker in MiB. Only supported when image is a registry reference. When omitted, the platform default is used. Set to 0 to use memory-backed scratch. Positive values are not supported for HIPAA workspaces.
+         */
+        volumeMb?: number;
     };
     path?: never;
     query?: never;
@@ -4899,6 +7193,10 @@ export type CreateImageErrors = {
      * invalid request
      */
     400: unknown;
+    /**
+     * the requested tag already exists
+     */
+    409: unknown;
 };
 
 export type CreateImageResponses = {
@@ -4975,7 +7273,12 @@ export type GetImageData = {
          */
         imageName: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Owner workspace for an account-shared image.
+         */
+        sourceWorkspace?: string;
+    };
     url: '/images/{resourceType}/{imageName}';
 };
 
@@ -4983,10 +7286,42 @@ export type GetImageResponses = {
     /**
      * successful operation
      */
-    200: Image;
+    200: ImageSummary;
 };
 
 export type GetImageResponse = GetImageResponses[keyof GetImageResponses];
+
+export type CancelImageBuildData = {
+    body?: never;
+    path: {
+        /**
+         * Resource type (agents, functions, sandboxes, jobs)
+         */
+        resourceType: string;
+        /**
+         * Name of the container image repository
+         */
+        imageName: string;
+    };
+    query?: never;
+    url: '/images/{resourceType}/{imageName}/build';
+};
+
+export type CancelImageBuildErrors = {
+    /**
+     * no build of this image is queued or running
+     */
+    404: unknown;
+};
+
+export type CancelImageBuildResponses = {
+    /**
+     * the builds in progress were cancelled
+     */
+    204: void;
+};
+
+export type CancelImageBuildResponse = CancelImageBuildResponses[keyof CancelImageBuildResponses];
 
 export type ListImageSharesData = {
     body?: never;
@@ -5109,6 +7444,47 @@ export type UnshareImageResponses = {
 
 export type UnshareImageResponse = UnshareImageResponses[keyof UnshareImageResponses];
 
+export type ListImageTagsData = {
+    body?: never;
+    path: {
+        resourceType: string;
+        imageName: string;
+    };
+    query?: {
+        cursor?: string;
+        limit?: number;
+        /**
+         * Order by tag name. Creation-time sorting is not supported.
+         */
+        sort?: 'name:asc' | 'name:desc';
+        /**
+         * Case-sensitive name prefix. Selects name order.
+         */
+        q?: string;
+        /**
+         * Exact tag name, mutually exclusive with q.
+         */
+        name?: string;
+        /**
+         * Owner workspace for an account-shared image.
+         */
+        sourceWorkspace?: string;
+    };
+    url: '/images/{resourceType}/{imageName}/tags';
+};
+
+export type ListImageTagsResponses = {
+    /**
+     * A page of tags
+     */
+    200: {
+        data: Array<ImageTag>;
+        meta: PaginationMeta;
+    };
+};
+
+export type ListImageTagsResponse = ListImageTagsResponses[keyof ListImageTagsResponses];
+
 export type DeleteImageTagData = {
     body?: never;
     path: {
@@ -5145,6 +7521,10 @@ export type DeleteImageTagResponses = {
      * successful operation
      */
     200: Image;
+    /**
+     * Tag deleted (API version 2026-09-22 and later).
+     */
+    204: void;
 };
 
 export type DeleteImageTagResponse = DeleteImageTagResponses[keyof DeleteImageTagResponses];
@@ -5173,7 +7553,12 @@ export type GetIntegrationResponse = GetIntegrationResponses[keyof GetIntegratio
 export type ListIntegrationConnectionsData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Filter resources by metadata.externalId. When set, only resources matching this caller-owned external ID are returned.
+         */
+        externalId?: string;
+    };
     url: '/integrations/connections';
 };
 
@@ -5442,7 +7827,36 @@ export type GetIntegrationConnectionModelResponses = {
 export type ListJobsData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Start from a known pagination boundary. `end` is only supported for `createdAt` listings (asc or desc) and returns the tail page directly without walking every cursor from the first page.
+         */
+        anchor?: 'end';
+        /**
+         * Filter resources by metadata.externalId. When set, only resources matching this caller-owned external ID are returned.
+         */
+        externalId?: string;
+        /**
+         * Comma-separated list of statuses to filter on (e.g. `DEPLOYED,FAILED`). Values are case-insensitive; unknown values are rejected with a 400. Selecting every status is equivalent to omitting the parameter. Bound into the cursor fingerprint so a cursor opened with one selection cannot be reused with another. Filtering itself requires the 2026-04-28 Blaxel-Version (the paginated listing); on earlier versions the value is still validated but the listing is unfiltered, except for sandboxes where it is applied on every version.
+         */
+        status?: string;
+    };
     url: '/jobs';
 };
 
@@ -5450,7 +7864,7 @@ export type ListJobsResponses = {
     /**
      * successful operation
      */
-    200: Array<Job>;
+    200: JobList;
 };
 
 export type ListJobsResponse = ListJobsResponses[keyof ListJobsResponses];
@@ -5500,12 +7914,7 @@ export type GetJobData = {
          */
         jobId: string;
     };
-    query?: {
-        /**
-         * Show secret values (requires workspace admin role)
-         */
-        show_secrets?: boolean;
-    };
+    query?: never;
     url: '/jobs/{jobId}';
 };
 
@@ -5553,9 +7962,21 @@ export type ListJobExecutionsData = {
          */
         limit?: number;
         /**
-         * Page offset
+         * Page offset (legacy, ignored when Blaxel-Version >= 2026-04-28)
          */
         offset?: number;
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
     };
     url: '/jobs/{jobId}/executions';
 };
@@ -5575,7 +7996,7 @@ export type ListJobExecutionsResponses = {
     /**
      * successful operation
      */
-    200: Array<JobExecution>;
+    200: JobExecutionList;
 };
 
 export type ListJobExecutionsResponse = ListJobExecutionsResponses[keyof ListJobExecutionsResponses];
@@ -5692,6 +8113,63 @@ export type GetJobExecutionResponses = {
 
 export type GetJobExecutionResponse = GetJobExecutionResponses[keyof GetJobExecutionResponses];
 
+export type ListJobExecutionTasksData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the job
+         */
+        jobId: string;
+        /**
+         * Execution id
+         */
+        executionId: string;
+    };
+    query?: {
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+    };
+    url: '/jobs/{jobId}/executions/{executionId}/tasks';
+};
+
+export type ListJobExecutionTasksErrors = {
+    /**
+     * bad request
+     */
+    400: unknown;
+    /**
+     * job or execution not found
+     */
+    404: unknown;
+    /**
+     * internal server error
+     */
+    500: unknown;
+};
+
+export type ListJobExecutionTasksResponses = {
+    /**
+     * successful operation
+     */
+    200: JobExecutionTaskList;
+};
+
+export type ListJobExecutionTasksResponse = ListJobExecutionTasksResponses[keyof ListJobExecutionTasksResponses];
+
 export type ListJobRevisionsData = {
     body?: never;
     path: {
@@ -5748,7 +8226,36 @@ export type ListMcpHubDefinitionsResponse = ListMcpHubDefinitionsResponses[keyof
 export type ListModelsData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Start from a known pagination boundary. `end` is only supported for `createdAt` listings (asc or desc) and returns the tail page directly without walking every cursor from the first page.
+         */
+        anchor?: 'end';
+        /**
+         * Filter resources by metadata.externalId. When set, only resources matching this caller-owned external ID are returned.
+         */
+        externalId?: string;
+        /**
+         * Comma-separated list of statuses to filter on (e.g. `DEPLOYED,FAILED`). Values are case-insensitive; unknown values are rejected with a 400. Selecting every status is equivalent to omitting the parameter. Bound into the cursor fingerprint so a cursor opened with one selection cannot be reused with another. Filtering itself requires the 2026-04-28 Blaxel-Version (the paginated listing); on earlier versions the value is still validated but the listing is unfiltered, except for sandboxes where it is applied on every version.
+         */
+        status?: string;
+    };
     url: '/models';
 };
 
@@ -5773,7 +8280,7 @@ export type ListModelsResponses = {
     /**
      * successful operation
      */
-    200: Array<Model>;
+    200: ModelList;
 };
 
 export type ListModelsResponse = ListModelsResponses[keyof ListModelsResponses];
@@ -6071,7 +8578,32 @@ export type DeclineImageShareResponse = DeclineImageShareResponses[keyof Decline
 export type ListPoliciesData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Start from a known pagination boundary. `end` is only supported for `createdAt` listings (asc or desc) and returns the tail page directly without walking every cursor from the first page.
+         */
+        anchor?: 'end';
+        /**
+         * Filter resources by metadata.externalId. When set, only resources matching this caller-owned external ID are returned.
+         */
+        externalId?: string;
+    };
     url: '/policies';
 };
 
@@ -6079,7 +8611,7 @@ export type ListPoliciesResponses = {
     /**
      * successful operation
      */
-    200: Array<Policy>;
+    200: PolicyList;
 };
 
 export type ListPoliciesResponse = ListPoliciesResponses[keyof ListPoliciesResponses];
@@ -6163,6 +8695,27 @@ export type UpdatePolicyResponses = {
 
 export type UpdatePolicyResponse = UpdatePolicyResponses[keyof UpdatePolicyResponses];
 
+export type GetPolicyUsagesData = {
+    body?: never;
+    path: {
+        /**
+         * Unique name identifier of the policy
+         */
+        policyName: string;
+    };
+    query?: never;
+    url: '/policies/{policyName}/usages';
+};
+
+export type GetPolicyUsagesResponses = {
+    /**
+     * successful operation
+     */
+    200: PolicyUsages;
+};
+
+export type GetPolicyUsagesResponse = GetPolicyUsagesResponses[keyof GetPolicyUsagesResponses];
+
 export type ListPublicIpsData = {
     body?: never;
     path?: never;
@@ -6203,7 +8756,40 @@ export type ListSandboxHubDefinitionsResponse = ListSandboxHubDefinitionsRespons
 export type ListSandboxesData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * If true, include terminated sandboxes in the response. Defaults to false.
+         */
+        showTerminated?: boolean;
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Start from a known pagination boundary. `end` is only supported for `createdAt` listings (asc or desc) and returns the tail page directly without walking every cursor from the first page.
+         */
+        anchor?: 'end';
+        /**
+         * Comma-separated list of statuses to filter on (e.g. `DEPLOYED,FAILED`). When set it takes precedence over `showTerminated`. Unknown values are rejected with a 400. Bound into the cursor fingerprint.
+         */
+        status?: string;
+        /**
+         * Filter sandboxes by external ID. When set, only sandboxes matching this caller-owned identifier are returned.
+         */
+        externalId?: string;
+    };
     url: '/sandboxes';
 };
 
@@ -6228,7 +8814,7 @@ export type ListSandboxesResponses = {
     /**
      * successful operation
      */
-    200: Array<Sandbox>;
+    200: SandboxList;
 };
 
 export type ListSandboxesResponse = ListSandboxesResponses[keyof ListSandboxesResponses];
@@ -6238,7 +8824,7 @@ export type CreateSandboxData = {
     path?: never;
     query?: {
         /**
-         * If true, return existing sandbox instead of 409 error when sandbox exists and is not in FAILED/TERMINATED/TERMINATING state
+         * If true, return the existing sandbox instead of a 409 when one with this name is alive. A name held by a FAILED or TERMINATED sandbox is reused, and a deletion or a concurrent creation still in flight is waited for (with backoff) so the response is the sandbox, not a conflict to retry.
          */
         createIfNotExist?: boolean;
     };
@@ -6329,12 +8915,7 @@ export type GetSandboxData = {
          */
         sandboxName: string;
     };
-    query?: {
-        /**
-         * Show secret values (requires workspace admin role)
-         */
-        show_secrets?: boolean;
-    };
+    query?: never;
     url: '/sandboxes/{sandboxName}';
 };
 
@@ -6414,6 +8995,94 @@ export type UpdateSandboxResponses = {
 
 export type UpdateSandboxResponse = UpdateSandboxResponses[keyof UpdateSandboxResponses];
 
+export type ArchiveSandboxData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the sandbox to archive
+         */
+        sandboxName: string;
+    };
+    query?: never;
+    url: '/sandboxes/{sandboxName}/archive';
+};
+
+export type ArchiveSandboxErrors = {
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions to archive this sandbox
+     */
+    403: _Error;
+    /**
+     * Not found - Sandbox does not exist
+     */
+    404: _Error;
+    /**
+     * Conflict - The sandbox is already archived or is not running
+     */
+    409: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type ArchiveSandboxError = ArchiveSandboxErrors[keyof ArchiveSandboxErrors];
+
+export type ArchiveSandboxResponses = {
+    /**
+     * Sandbox archived successfully
+     */
+    200: Sandbox;
+};
+
+export type ArchiveSandboxResponse = ArchiveSandboxResponses[keyof ArchiveSandboxResponses];
+
+export type ForkSandboxData = {
+    body: SandboxForkRequest;
+    path: {
+        /**
+         * Name of the sandbox to fork
+         */
+        sandboxName: string;
+    };
+    query?: never;
+    url: '/sandboxes/{sandboxName}/fork';
+};
+
+export type ForkSandboxErrors = {
+    /**
+     * Bad request - Invalid fork parameters
+     */
+    400: SandboxError;
+    /**
+     * Not found - Source sandbox does not exist
+     */
+    404: SandboxError;
+    /**
+     * Conflict - Target sandbox already exists (only for type sandbox)
+     */
+    409: SandboxError;
+    /**
+     * Internal server error
+     */
+    500: SandboxError;
+};
+
+export type ForkSandboxError = ForkSandboxErrors[keyof ForkSandboxErrors];
+
+export type ForkSandboxResponses = {
+    /**
+     * Fork created successfully
+     */
+    200: SandboxForkResponse;
+};
+
+export type ForkSandboxResponse = ForkSandboxResponses[keyof ForkSandboxResponses];
+
 export type ListSandboxPreviewsData = {
     body?: never;
     path: {
@@ -6443,7 +9112,12 @@ export type CreateSandboxPreviewData = {
          */
         sandboxName: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Force creation by replacing conflicting previews that use the same custom domain prefix URL
+         */
+        force?: boolean;
+    };
     url: '/sandboxes/{sandboxName}/previews';
 };
 
@@ -6615,6 +9289,603 @@ export type DeleteSandboxPreviewTokenResponses = {
 
 export type DeleteSandboxPreviewTokenResponse = DeleteSandboxPreviewTokenResponses[keyof DeleteSandboxPreviewTokenResponses];
 
+export type ListSandboxScheduleExecutionsData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the Sandbox
+         */
+        sandboxName: string;
+    };
+    query?: {
+        /**
+         * Number of items per page
+         */
+        limit?: number;
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Sort by creation time. Defaults to newest first.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+    };
+    url: '/sandboxes/{sandboxName}/schedule-executions';
+};
+
+export type ListSandboxScheduleExecutionsResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxScheduleExecutionList;
+};
+
+export type ListSandboxScheduleExecutionsResponse = ListSandboxScheduleExecutionsResponses[keyof ListSandboxScheduleExecutionsResponses];
+
+export type ListSandboxSchedulesData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the Sandbox
+         */
+        sandboxName: string;
+    };
+    query?: {
+        /**
+         * Number of items per page
+         */
+        limit?: number;
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Sort by creation time. Defaults to newest first.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Filter schedules by timing type. Only cron and at are stored (sleep resolves to at on creation); any other value is ignored.
+         */
+        type?: 'cron' | 'at';
+    };
+    url: '/sandboxes/{sandboxName}/schedules';
+};
+
+export type ListSandboxSchedulesResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxScheduleEntryList;
+};
+
+export type ListSandboxSchedulesResponse = ListSandboxSchedulesResponses[keyof ListSandboxSchedulesResponses];
+
+export type CreateSandboxScheduleData = {
+    body: SandboxScheduleEntryWritable;
+    path: {
+        /**
+         * Name of the Sandbox
+         */
+        sandboxName: string;
+    };
+    query?: never;
+    url: '/sandboxes/{sandboxName}/schedules';
+};
+
+export type CreateSandboxScheduleResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxScheduleEntry;
+};
+
+export type CreateSandboxScheduleResponse = CreateSandboxScheduleResponses[keyof CreateSandboxScheduleResponses];
+
+export type DeleteSandboxScheduleData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the Sandbox
+         */
+        sandboxName: string;
+        /**
+         * Id of the Schedule
+         */
+        scheduleId: string;
+    };
+    query?: never;
+    url: '/sandboxes/{sandboxName}/schedules/{scheduleId}';
+};
+
+export type DeleteSandboxScheduleResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxScheduleEntry;
+};
+
+export type DeleteSandboxScheduleResponse = DeleteSandboxScheduleResponses[keyof DeleteSandboxScheduleResponses];
+
+export type GetSandboxScheduleData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the Sandbox
+         */
+        sandboxName: string;
+        /**
+         * Id of the Schedule
+         */
+        scheduleId: string;
+    };
+    query?: never;
+    url: '/sandboxes/{sandboxName}/schedules/{scheduleId}';
+};
+
+export type GetSandboxScheduleResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxScheduleEntry;
+};
+
+export type GetSandboxScheduleResponse = GetSandboxScheduleResponses[keyof GetSandboxScheduleResponses];
+
+export type UpdateSandboxScheduleData = {
+    body: SandboxScheduleEntryWritable;
+    path: {
+        /**
+         * Name of the Sandbox
+         */
+        sandboxName: string;
+        /**
+         * Id of the Schedule
+         */
+        scheduleId: string;
+    };
+    query?: never;
+    url: '/sandboxes/{sandboxName}/schedules/{scheduleId}';
+};
+
+export type UpdateSandboxScheduleResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxScheduleEntry;
+};
+
+export type UpdateSandboxScheduleResponse = UpdateSandboxScheduleResponses[keyof UpdateSandboxScheduleResponses];
+
+export type ListSandboxSnapshotsData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the sandbox
+         */
+        sandboxName: string;
+    };
+    query?: never;
+    url: '/sandboxes/{sandboxName}/snapshots';
+};
+
+export type ListSandboxSnapshotsErrors = {
+    /**
+     * Not found - Sandbox does not exist
+     */
+    404: _Error;
+};
+
+export type ListSandboxSnapshotsError = ListSandboxSnapshotsErrors[keyof ListSandboxSnapshotsErrors];
+
+export type ListSandboxSnapshotsResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxSnapshots;
+};
+
+export type ListSandboxSnapshotsResponse = ListSandboxSnapshotsResponses[keyof ListSandboxSnapshotsResponses];
+
+export type CreateSandboxSnapshotData = {
+    body: SandboxSnapshotRequestWritable;
+    path: {
+        /**
+         * Name of the sandbox to snapshot
+         */
+        sandboxName: string;
+    };
+    query?: never;
+    url: '/sandboxes/{sandboxName}/snapshots';
+};
+
+export type CreateSandboxSnapshotErrors = {
+    /**
+     * Not found - Sandbox does not exist
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type CreateSandboxSnapshotError = CreateSandboxSnapshotErrors[keyof CreateSandboxSnapshotErrors];
+
+export type CreateSandboxSnapshotResponses = {
+    /**
+     * Snapshot created successfully
+     */
+    200: SandboxSnapshot;
+};
+
+export type CreateSandboxSnapshotResponse = CreateSandboxSnapshotResponses[keyof CreateSandboxSnapshotResponses];
+
+export type DeleteSandboxSnapshotData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the sandbox
+         */
+        sandboxName: string;
+        /**
+         * Name of the snapshot among the sandbox's snapshots. A snapshot ID is also accepted and resolves within the whole workspace, so it reaches a snapshot whose source sandbox is another one or was deleted.
+         */
+        snapshotId: string;
+    };
+    query?: never;
+    url: '/sandboxes/{sandboxName}/snapshots/{snapshotId}';
+};
+
+export type DeleteSandboxSnapshotErrors = {
+    /**
+     * Not found - Snapshot does not exist
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type DeleteSandboxSnapshotError = DeleteSandboxSnapshotErrors[keyof DeleteSandboxSnapshotErrors];
+
+export type DeleteSandboxSnapshotResponses = {
+    /**
+     * Snapshot deleted successfully
+     */
+    204: void;
+};
+
+export type DeleteSandboxSnapshotResponse = DeleteSandboxSnapshotResponses[keyof DeleteSandboxSnapshotResponses];
+
+export type RestoreSandboxSnapshotData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the sandbox to restore
+         */
+        sandboxName: string;
+        /**
+         * Name of the snapshot among the sandbox's snapshots. A snapshot ID is also accepted and resolves within the whole workspace, so it reaches a snapshot whose source sandbox is another one or was deleted.
+         */
+        snapshotId: string;
+    };
+    query?: never;
+    url: '/sandboxes/{sandboxName}/snapshots/{snapshotId}/restore';
+};
+
+export type RestoreSandboxSnapshotErrors = {
+    /**
+     * Not found - Sandbox or snapshot does not exist
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type RestoreSandboxSnapshotError = RestoreSandboxSnapshotErrors[keyof RestoreSandboxSnapshotErrors];
+
+export type RestoreSandboxSnapshotResponses = {
+    /**
+     * Sandbox restored successfully
+     */
+    200: SandboxRestoreResponse;
+};
+
+export type RestoreSandboxSnapshotResponse = RestoreSandboxSnapshotResponses[keyof RestoreSandboxSnapshotResponses];
+
+export type UnarchiveSandboxData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the sandbox to unarchive
+         */
+        sandboxName: string;
+    };
+    query?: never;
+    url: '/sandboxes/{sandboxName}/unarchive';
+};
+
+export type UnarchiveSandboxErrors = {
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions to unarchive this sandbox
+     */
+    403: _Error;
+    /**
+     * Not found - Sandbox does not exist
+     */
+    404: _Error;
+    /**
+     * Conflict - The sandbox is not archived
+     */
+    409: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type UnarchiveSandboxError = UnarchiveSandboxErrors[keyof UnarchiveSandboxErrors];
+
+export type UnarchiveSandboxResponses = {
+    /**
+     * Sandbox recreated successfully
+     */
+    200: Sandbox;
+};
+
+export type UnarchiveSandboxResponse = UnarchiveSandboxResponses[keyof UnarchiveSandboxResponses];
+
+export type GetSandboxByExternalIdData = {
+    body?: never;
+    path: {
+        /**
+         * Caller-owned external identifier for the sandbox
+         */
+        externalId: string;
+    };
+    query?: never;
+    url: '/sandboxes/by-external-id/{externalId}';
+};
+
+export type GetSandboxByExternalIdErrors = {
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions to view sandboxes
+     */
+    403: _Error;
+    /**
+     * Not found - No active sandbox with this external ID
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type GetSandboxByExternalIdError = GetSandboxByExternalIdErrors[keyof GetSandboxByExternalIdErrors];
+
+export type GetSandboxByExternalIdResponses = {
+    /**
+     * successful operation
+     */
+    200: Sandbox;
+};
+
+export type GetSandboxByExternalIdResponse = GetSandboxByExternalIdResponses[keyof GetSandboxByExternalIdResponses];
+
+export type ListScheduleExecutionsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Number of items per page
+         */
+        limit?: number;
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Sort by creation time. Defaults to newest first.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Filter by process submission acceptance status. Historical rows without status do not match this filter.
+         */
+        status?: 'succeeded' | 'failed';
+        /**
+         * Filter by sandbox name.
+         */
+        sandbox?: string;
+        /**
+         * Filter by schedule id.
+         */
+        schedule?: string;
+        /**
+         * Inclusive beginning of the createdAt window, as RFC 3339.
+         */
+        since?: string;
+        /**
+         * Inclusive end of the createdAt window, as RFC 3339.
+         */
+        until?: string;
+    };
+    url: '/schedule-executions';
+};
+
+export type ListScheduleExecutionsResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxScheduleExecutionList;
+};
+
+export type ListScheduleExecutionsResponse = ListScheduleExecutionsResponses[keyof ListScheduleExecutionsResponses];
+
+export type ListSchedulesData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Number of items per page
+         */
+        limit?: number;
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Sort by creation time. Defaults to newest first.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Filter by sandbox name.
+         */
+        sandbox?: string;
+        /**
+         * Filter schedules by stored timing type. sleep resolves to at before persistence.
+         */
+        type?: 'cron' | 'at';
+    };
+    url: '/schedules';
+};
+
+export type ListSchedulesResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxScheduleEntryList;
+};
+
+export type ListSchedulesResponse = ListSchedulesResponses[keyof ListSchedulesResponses];
+
+export type GetSandboxScheduleMetricsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Inclusive beginning of the metrics window, as RFC 3339. Normalized down to a UTC minute, must be within the last 7 days, and defaults to 24 hours before until.
+         */
+        since?: string;
+        /**
+         * Exclusive end of the metrics window, as RFC 3339. Normalized down to a UTC minute and defaults to the current minute.
+         */
+        until?: string;
+    };
+    url: '/schedules/metrics';
+};
+
+export type GetSandboxScheduleMetricsResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxScheduleMetrics;
+};
+
+export type GetSandboxScheduleMetricsResponse = GetSandboxScheduleMetricsResponses[keyof GetSandboxScheduleMetricsResponses];
+
+export type DeleteSecretByQueryData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Name of the secret
+         */
+        name: string;
+    };
+    url: '/secrets';
+};
+
+export type DeleteSecretByQueryResponses = {
+    /**
+     * successful operation
+     */
+    200: Secret;
+};
+
+export type DeleteSecretByQueryResponse = DeleteSecretByQueryResponses[keyof DeleteSecretByQueryResponses];
+
+export type ListSecretsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/secrets';
+};
+
+export type ListSecretsResponses = {
+    /**
+     * successful operation
+     */
+    200: Array<Secret>;
+};
+
+export type ListSecretsResponse = ListSecretsResponses[keyof ListSecretsResponses];
+
+export type UpsertSecretData = {
+    body: SecretWritable;
+    path?: never;
+    query?: never;
+    url: '/secrets';
+};
+
+export type UpsertSecretResponses = {
+    /**
+     * successful operation
+     */
+    200: Secret;
+};
+
+export type UpsertSecretResponse = UpsertSecretResponses[keyof UpsertSecretResponses];
+
+export type DeleteSecretData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the secret
+         */
+        secretName: string;
+    };
+    query?: never;
+    url: '/secrets/{secretName}';
+};
+
+export type DeleteSecretResponses = {
+    /**
+     * successful operation
+     */
+    200: Secret;
+};
+
+export type DeleteSecretResponse = DeleteSecretResponses[keyof DeleteSecretResponses];
+
 export type GetWorkspaceServiceAccountsData = {
     body?: never;
     path?: never;
@@ -6644,6 +9915,10 @@ export type GetWorkspaceServiceAccountsResponses = {
          */
         name?: string;
         /**
+         * Role of the service account in the workspace
+         */
+        role?: string;
+        /**
          * Last update timestamp
          */
         updated_at?: string;
@@ -6662,6 +9937,10 @@ export type CreateWorkspaceServiceAccountData = {
          * Service account name
          */
         name: string;
+        /**
+         * Role of the service account in the workspace. Defaults to admin on creation; unchanged on update when omitted.
+         */
+        role?: 'viewer' | 'member' | 'admin';
     };
     path?: never;
     query?: never;
@@ -6694,6 +9973,10 @@ export type CreateWorkspaceServiceAccountResponses = {
          */
         name?: string;
         /**
+         * Role of the service account in the workspace
+         */
+        role?: string;
+        /**
          * Last update timestamp
          */
         updated_at?: string;
@@ -6710,7 +9993,12 @@ export type DeleteWorkspaceServiceAccountData = {
          */
         clientId: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Also revoke every service account this one created, directly or through the service accounts it created, and every API key those service accounts created or own. Use it to end all access that started from a leaked credential. Safe to repeat if a call fails partway. Run it on the service account itself rather than after a plain delete, since the API keys of a service account that is already deleted can no longer be found. On a service account that provisions others, such as one used by CI or infrastructure as code, it also revokes every service account that one ever created.
+         */
+        cascade?: boolean;
+    };
     url: '/service_accounts/{clientId}';
 };
 
@@ -6736,6 +10024,19 @@ export type DeleteWorkspaceServiceAccountResponses = {
          */
         name?: string;
         /**
+         * Only with cascade. What was revoked along with this service account.
+         */
+        revoked?: {
+            /**
+             * IDs of the revoked API keys
+             */
+            api_keys?: Array<string>;
+            /**
+             * Client IDs of the revoked service accounts
+             */
+            service_accounts?: Array<string>;
+        };
+        /**
          * Last update timestamp
          */
         updated_at?: string;
@@ -6754,6 +10055,10 @@ export type UpdateWorkspaceServiceAccountData = {
          * Service account name
          */
         name?: string;
+        /**
+         * Role of the service account in the workspace. Defaults to admin on creation; unchanged on update when omitted.
+         */
+        role?: 'viewer' | 'member' | 'admin';
     };
     path: {
         /**
@@ -6786,6 +10091,10 @@ export type UpdateWorkspaceServiceAccountResponses = {
          * Service account name
          */
         name?: string;
+        /**
+         * Role of the service account in the workspace
+         */
+        role?: string;
         /**
          * Last update timestamp
          */
@@ -6868,6 +10177,179 @@ export type DeleteApiKeyForServiceAccountResponses = {
      */
     200: unknown;
 };
+
+export type ListSnapshotsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Start from a known pagination boundary. `end` is only supported for `createdAt` listings (asc or desc) and returns the tail page directly without walking every cursor from the first page.
+         */
+        anchor?: 'end';
+    };
+    url: '/snapshots';
+};
+
+export type ListSnapshotsErrors = {
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type ListSnapshotsError = ListSnapshotsErrors[keyof ListSnapshotsErrors];
+
+export type ListSnapshotsResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxSnapshotList;
+};
+
+export type ListSnapshotsResponse = ListSnapshotsResponses[keyof ListSnapshotsResponses];
+
+export type CreateSnapshotData = {
+    body: SandboxSnapshotRequestWritable;
+    path?: never;
+    query?: never;
+    url: '/snapshots';
+};
+
+export type CreateSnapshotErrors = {
+    /**
+     * Not found - Source object does not exist
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type CreateSnapshotError = CreateSnapshotErrors[keyof CreateSnapshotErrors];
+
+export type CreateSnapshotResponses = {
+    /**
+     * Snapshot created successfully
+     */
+    200: SandboxSnapshot;
+};
+
+export type CreateSnapshotResponse = CreateSnapshotResponses[keyof CreateSnapshotResponses];
+
+export type DeleteSnapshotData = {
+    body?: never;
+    path: {
+        /**
+         * ID of the snapshot
+         */
+        snapshotName: string;
+    };
+    query?: never;
+    url: '/snapshots/{snapshotName}';
+};
+
+export type DeleteSnapshotErrors = {
+    /**
+     * Not found - Snapshot does not exist
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type DeleteSnapshotError = DeleteSnapshotErrors[keyof DeleteSnapshotErrors];
+
+export type DeleteSnapshotResponses = {
+    /**
+     * Snapshot deleted successfully
+     */
+    204: void;
+};
+
+export type DeleteSnapshotResponse = DeleteSnapshotResponses[keyof DeleteSnapshotResponses];
+
+export type GetSnapshotData = {
+    body?: never;
+    path: {
+        /**
+         * ID of the snapshot
+         */
+        snapshotName: string;
+    };
+    query?: never;
+    url: '/snapshots/{snapshotName}';
+};
+
+export type GetSnapshotErrors = {
+    /**
+     * Not found - Snapshot does not exist
+     */
+    404: _Error;
+};
+
+export type GetSnapshotError = GetSnapshotErrors[keyof GetSnapshotErrors];
+
+export type GetSnapshotResponses = {
+    /**
+     * successful operation
+     */
+    200: SandboxSnapshot;
+};
+
+export type GetSnapshotResponse = GetSnapshotResponses[keyof GetSnapshotResponses];
+
+export type ForkSnapshotData = {
+    body: SandboxForkRequest;
+    path: {
+        /**
+         * ID of the snapshot to create the resource from
+         */
+        snapshotName: string;
+    };
+    query?: never;
+    url: '/snapshots/{snapshotName}/fork';
+};
+
+export type ForkSnapshotErrors = {
+    /**
+     * Not found - Snapshot does not exist
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type ForkSnapshotError = ForkSnapshotErrors[keyof ForkSnapshotErrors];
+
+export type ForkSnapshotResponses = {
+    /**
+     * Resource created successfully
+     */
+    200: SandboxForkResponse;
+};
+
+export type ForkSnapshotResponse = ForkSnapshotResponses[keyof ForkSnapshotResponses];
 
 export type ListTemplatesData = {
     body?: never;
@@ -7172,7 +10654,36 @@ export type DeleteVolumeTemplateVersionResponse = DeleteVolumeTemplateVersionRes
 export type ListVolumesData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Opaque cursor returned by a previous response's meta.nextCursor. Only valid for the same query (workspace + filters); the server rejects cursors bound to a different query or older than 24h. Omit on the first page.
+         */
+        cursor?: string;
+        /**
+         * Maximum number of items to return per page. Defaults to 50, clamped to 200.
+         */
+        limit?: number;
+        /**
+         * Sort spec, formatted as `<key>:<direction>`. Allowed values are `createdAt:desc` (default), `createdAt:asc`, `name:asc`, `name:desc`. The cursor fingerprint is bound to the sort, so a cursor opened with one value cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        sort?: 'createdAt:desc' | 'createdAt:asc' | 'name:asc' | 'name:desc';
+        /**
+         * Substring search across `metadata.name`, `metadata.displayName` and labels (keys + values). Trimmed and lowercased server-side; queries shorter than 2 characters fall back to the unfiltered listing. Bound into the cursor fingerprint so a cursor opened with one query cannot be reused with another. Only honoured starting on Blaxel-Version 2026-04-28.
+         */
+        q?: string;
+        /**
+         * Start from a known pagination boundary. `end` is only supported for `createdAt` listings (asc or desc) and returns the tail page directly without walking every cursor from the first page.
+         */
+        anchor?: 'end';
+        /**
+         * Filter volumes by external ID. When set, only volumes matching this caller-owned identifier are returned.
+         */
+        externalId?: string;
+        /**
+         * Comma-separated list of statuses to filter on (e.g. `DEPLOYED,FAILED`). Values are case-insensitive; unknown values are rejected with a 400. Selecting every status is equivalent to omitting the parameter. Bound into the cursor fingerprint so a cursor opened with one selection cannot be reused with another. Filtering itself requires the 2026-04-28 Blaxel-Version (the paginated listing); on earlier versions the value is still validated but the listing is unfiltered, except for sandboxes where it is applied on every version.
+         */
+        status?: string;
+    };
     url: '/volumes';
 };
 
@@ -7197,7 +10708,7 @@ export type ListVolumesResponses = {
     /**
      * successful operation
      */
-    200: Array<Volume>;
+    200: VolumeList;
 };
 
 export type ListVolumesResponse = ListVolumesResponses[keyof ListVolumesResponses];
@@ -7351,6 +10862,48 @@ export type UpdateVolumeResponses = {
 };
 
 export type UpdateVolumeResponse = UpdateVolumeResponses[keyof UpdateVolumeResponses];
+
+export type GetVolumeByExternalIdData = {
+    body?: never;
+    path: {
+        /**
+         * Caller-owned external identifier for the volume
+         */
+        externalId: string;
+    };
+    query?: never;
+    url: '/volumes/by-external-id/{externalId}';
+};
+
+export type GetVolumeByExternalIdErrors = {
+    /**
+     * Unauthorized - Invalid or missing authentication credentials
+     */
+    401: _Error;
+    /**
+     * Forbidden - Insufficient permissions to view volumes
+     */
+    403: _Error;
+    /**
+     * Not found - No active volume with this external ID
+     */
+    404: _Error;
+    /**
+     * Internal server error
+     */
+    500: _Error;
+};
+
+export type GetVolumeByExternalIdError = GetVolumeByExternalIdErrors[keyof GetVolumeByExternalIdErrors];
+
+export type GetVolumeByExternalIdResponses = {
+    /**
+     * successful operation
+     */
+    200: Volume;
+};
+
+export type GetVolumeByExternalIdResponse = GetVolumeByExternalIdResponses[keyof GetVolumeByExternalIdResponses];
 
 export type ListVpcsData = {
     body?: never;
@@ -7692,7 +11245,12 @@ export type GetWorkspaceData = {
          */
         workspaceName: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * When true, the response includes a resourceCounts map with the number of agents, functions, models, sandboxes, policies, jobs, volumes, volumetemplates, integrationconnections, previews, customdomains, serviceaccounts and images currently in this workspace. Off by default — each count is one extra indexed query.
+         */
+        countResources?: boolean;
+    };
     url: '/workspaces/{workspaceName}';
 };
 
@@ -7772,55 +11330,6 @@ export type UpdateWorkspaceResponses = {
 
 export type UpdateWorkspaceResponse = UpdateWorkspaceResponses[keyof UpdateWorkspaceResponses];
 
-export type DeclineWorkspaceInvitationData = {
-    body?: never;
-    path: {
-        /**
-         * Name of the workspace
-         */
-        workspaceName: string;
-    };
-    query?: never;
-    url: '/workspaces/{workspaceName}/decline';
-};
-
-export type DeclineWorkspaceInvitationResponses = {
-    /**
-     * Invitation successfully declined
-     */
-    200: PendingInvitation;
-};
-
-export type DeclineWorkspaceInvitationResponse = DeclineWorkspaceInvitationResponses[keyof DeclineWorkspaceInvitationResponses];
-
-export type AcceptWorkspaceInvitationData = {
-    body?: never;
-    path: {
-        /**
-         * Name of the workspace
-         */
-        workspaceName: string;
-    };
-    query?: never;
-    url: '/workspaces/{workspaceName}/join';
-};
-
-export type AcceptWorkspaceInvitationErrors = {
-    /**
-     * Workspace or invitation not found
-     */
-    404: unknown;
-};
-
-export type AcceptWorkspaceInvitationResponses = {
-    /**
-     * Invitation successfully accepted
-     */
-    200: PendingInvitationAccept;
-};
-
-export type AcceptWorkspaceInvitationResponse = AcceptWorkspaceInvitationResponses[keyof AcceptWorkspaceInvitationResponses];
-
 export type LeaveWorkspaceData = {
     body?: never;
     path: {
@@ -7876,3 +11385,4 @@ export type ClientOptions = {
     baseUrl: 'https://api.blaxel.ai/v0' | 'https://run.blaxel.ai' | (string & {});
 };
 export type DriveStateWritable = DriveState;
+export type ImageSummarySpecWritable = Record<string, never>;
