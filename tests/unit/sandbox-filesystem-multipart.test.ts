@@ -1,7 +1,8 @@
 import { mkdtempSync, openSync, renameSync, statSync, rmSync, truncateSync, utimesSync, writeFileSync, writeSync, closeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import * as nodeFs from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   MultipartInitiateResponse,
   MultipartPartInfo,
@@ -273,6 +274,57 @@ describe("SandboxFileSystem.writeBinary from a local file path", () => {
     });
     const uploaded = Buffer.concat([...received.keys()].sort((a, b) => a - b).map((n) => received.get(n)!));
     expect(uploaded.equals(Buffer.from(original))).toBe(true);
+  });
+
+  it("aborts when the rotated source is appended to while its bytes are re-checked", async () => {
+    const filesystem = createMultipartHarness();
+    const size = 11 * 1024 * 1024;
+    const file = tempFile(new Uint8Array(size).fill(3));
+    const rotated = `${file}.1`;
+
+    // 3 part reads, then the re-check reads: append to the old file during the 2nd one.
+    const realOpen = nodeFs.promises.open.bind(nodeFs.promises);
+    const openSpy = vi.spyOn(nodeFs.promises, "open").mockImplementation(async (...args) => {
+      const handle = await realOpen(...(args as Parameters<typeof realOpen>));
+      let reads = 0;
+      const realRead = handle.read.bind(handle) as (...a: unknown[]) => Promise<{ bytesRead: number }>;
+      (handle as unknown as { read: (...a: unknown[]) => Promise<{ bytesRead: number }> }).read = async (...readArgs) => {
+        reads++;
+        if (reads === 5) nodeFs.appendFileSync(rotated, "late record");
+        return realRead(...readArgs);
+      };
+      return handle;
+    });
+
+    const abortedUploadIds: string[] = [];
+    let completeCalled = false;
+    filesystem.initiateMultipartUpload = () => Promise.resolve({ uploadId: "upload-append" });
+    filesystem.uploadPart = async (_uploadId, partNumber) => {
+      if (partNumber === 1) {
+        renameSync(file, rotated);
+        writeFileSync(file, "new log");
+      }
+      await waitForPartUpload();
+      return { partNumber, etag: `etag-${partNumber}` };
+    };
+    filesystem.completeMultipartUpload = () => {
+      completeCalled = true;
+      return Promise.resolve({ message: "completed" });
+    };
+    filesystem.abortMultipartUpload = (uploadId) => {
+      abortedUploadIds.push(uploadId);
+      return Promise.resolve({ message: "aborted" });
+    };
+
+    try {
+      await expect(filesystem.writeBinary("/tmp/large.bin", file)).rejects.toThrow(
+        "changed during upload",
+      );
+    } finally {
+      openSpy.mockRestore();
+    }
+    expect(completeCalled).toBe(false);
+    expect(abortedUploadIds).toEqual(["upload-append"]);
   });
 });
 

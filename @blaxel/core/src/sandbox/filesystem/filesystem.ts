@@ -895,6 +895,11 @@ export class SandboxFileSystem extends SandboxAction {
         const end = Math.min(start + multipartChunkSize(stat.size), stat.size);
         if (digest(await readRange(start, end)) !== expected) throw changed();
       }
+      // A write during the comparison (e.g. a last append) must not slip by.
+      const after = await handle.stat();
+      if (after.size !== now.size || after.mtimeMs !== now.mtimeMs || after.ctimeMs !== now.ctimeMs) {
+        throw changed();
+      }
     });
   }
 
