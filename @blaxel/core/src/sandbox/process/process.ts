@@ -1,7 +1,7 @@
 import { Sandbox } from "../../client/types.gen.js";
 import { ResponseError, SandboxAction } from "../action.js";
 import { isRetryableGatewayError, isTransientResetError, retryOnTransientReset } from "../../common/transient-retry.js";
-import { DeleteProcessByIdentifierKillResponse, DeleteProcessByIdentifierResponse, GetProcessByIdentifierResponse, GetProcessResponse, PostProcessResponse, ProcessRequest, deleteProcessByIdentifier, deleteProcessByIdentifierKill, deleteProcessByIdentifierStdin, getProcess, getProcessByIdentifier, getProcessByIdentifierLogs, getProcessByIdentifierLogsStream, postProcess, postProcessByIdentifierStdin } from "../client/index.js";
+import { DeleteProcessByIdentifierKillResponse, DeleteProcessByIdentifierResponse, GetProcessByIdentifierResponse, GetProcessResponse, PostProcessResponse, ProcessRequest, deleteProcessByIdentifier, deleteProcessByIdentifierKill, deleteProcessByIdentifierStdin, getProcess, getProcessByIdentifier, getProcessByIdentifierLogs, getProcessByIdentifierLogsStream, getProcessByIdentifierWait, postProcess, postProcessByIdentifierStdin } from "../client/index.js";
 import { ProcessRequestWithLog, ProcessResponseWithLog } from "../types.js";
 
 // Server-side hold per long-poll: just under the gateway's 120s cut on held requests.
@@ -169,6 +169,10 @@ export class SandboxProcess extends SandboxAction {
    * - `restartOnFailure` and `maxRestarts`: restart on a non-zero exit, up to
    *   `maxRestarts` times (negative for no limit).
    * - `stdin`: open a stdin pipe for `writeStdin()` and `closeStdin()`.
+   * - `callbackUrl` and `callbackSecret`: POST a signed `process.exited`
+   *   webhook to this URL when the process ends for good (not on a restart).
+   *   The secret needs at least 32 characters; check the webhook with
+   *   `verifyProcessExitedWebhook()`.
    * - `onLog`, `onStdout`, `onStderr`: output callbacks. With
    *   `waitForCompletion` the output streams over the same request; without
    *   it the SDK follows the logs with `streamLogs()`.
@@ -195,6 +199,13 @@ export class SandboxProcess extends SandboxAction {
    *   waitForPorts: [3000],
    * });
    * const logs = await sandbox.process.logs("dev");
+   *
+   * // Long job: get a signed webhook when it ends instead of waiting.
+   * await sandbox.process.exec({
+   *   command: "npm run build",
+   *   callbackUrl: "https://example.com/hooks/process",
+   *   callbackSecret: process.env.CALLBACK_SECRET,
+   * });
    * ```
    */
   async exec(
@@ -479,15 +490,12 @@ export class SandboxProcess extends SandboxAction {
     const forward = () => { clearTimeout(timer); request.abort(signal.reason); };
     signal.addEventListener("abort", forward, { once: true });
     try {
-      // Not in the generated client yet (ENG-6233): same call shape as getProcessByIdentifier.
-      const { response, data, error } = await this.client.get<GetProcessByIdentifierResponse, unknown, false>({
-        security: [{ scheme: "bearer", type: "http" }],
-        url: "/process/{identifier}/wait",
+      const { response, data, error } = await getProcessByIdentifierWait(this.withClient({
         path: { identifier },
         query: { timeout },
         baseUrl: this.url,
         signal: request.signal,
-      });
+      }));
       // gin answers an unknown route with a plain-text 404; the endpoint's own 404 is JSON.
       if (response.status === 404 && typeof error === "string") return undefined;
       this.handleResponseError(response, data, error);

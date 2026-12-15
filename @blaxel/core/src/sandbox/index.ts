@@ -4,7 +4,7 @@ export {
   /* Re-export everything from the module except ClientOptions and Options */
   File, FileRequest, FileWithContent, getFilesystemByPath, getNetworkProcessByPidPorts,
   putCodegenFastapplyByPath, ApplyEditResponse, ApplyEditRequest, getCodegenRerankingByPath, RerankingResponse,
-  getProcess, getProcessByIdentifier, getProcessByIdentifierLogs, getProcessByIdentifierLogsStream, PortMonitorRequest, postNetworkProcessByPidMonitor, postProcess, ProcessRequest, ProcessResponse, putFilesystemByPath, SuccessResponse
+  getProcess, getProcessByIdentifier, getProcessByIdentifierLogs, getProcessByIdentifierLogsStream, PortMonitorRequest, postNetworkProcessByPidMonitor, postProcess, ProcessExitedEvent, ProcessRequest, ProcessResponse, putFilesystemByPath, SuccessResponse
 } from "./client/index.js";
 export { ResponseError, SandboxGatewayError, isGatewayError, isGatewayTimeout } from "./action.js";
 export * from "../common/error-types.js";
