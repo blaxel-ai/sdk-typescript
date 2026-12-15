@@ -1,4 +1,4 @@
-import { getBlaxelErrorMessage, getBlaxelErrorStatus, getWorkspaceFeatures, SandboxInstance, settings, VolumeInstance } from "@blaxel/core"
+import { getBlaxelErrorMessage, getBlaxelErrorStatus, getWorkspaceFeatures, SandboxCreateError, SandboxInstance, settings, VolumeInstance } from "@blaxel/core"
 import { v4 as uuidv4 } from 'uuid'
 import { expect } from 'vitest'
 
@@ -308,4 +308,29 @@ export async function retry<T>(
     }
   }
   throw lastError
+}
+
+/**
+ * Create a sandbox under a name whose previous holder is still being torn down
+ * (an expired sandbox not stopped yet, or a deployment a delete left behind).
+ * The API answers 409 RESOURCE_BUSY while the old instance still runs, then
+ * SANDBOX_DELETION_IN_PROGRESS while its record is deleted; resend only those
+ * (unless marked not retryable), after `retry_after` or 2s, for up to maxWaitMs.
+ */
+const NAME_BUSY_CODES = new Set(["RESOURCE_BUSY", "SANDBOX_DELETION_IN_PROGRESS"])
+
+export async function createWhenNameFree(
+  config: Parameters<typeof SandboxInstance.create>[0],
+  maxWaitMs: number = 60_000,
+): Promise<SandboxInstance> {
+  const deadline = Date.now() + maxWaitMs
+  for (;;) {
+    try {
+      return await SandboxInstance.create(config)
+    } catch (err) {
+      const busy = err instanceof SandboxCreateError && NAME_BUSY_CODES.has(String(err.code)) && err.retryable !== false
+      if (!busy || Date.now() >= deadline) throw err
+      await sleep(Math.min((err.retry_after ?? 2) * 1000, Math.max(0, deadline - Date.now())))
+    }
+  }
 }

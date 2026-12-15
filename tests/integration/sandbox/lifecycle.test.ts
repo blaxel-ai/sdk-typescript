@@ -1,6 +1,6 @@
 import { describe, it, expect, afterAll } from 'vitest'
 import { SandboxInstance, updateSandbox, Sandbox } from "@blaxel/core"
-import { uniqueName, defaultImage, defaultLabels, defaultRegion, sleep, waitForSandboxDeployed, retry, expectTtlCleared, isSandboxMk31, isSlowTestEnabled } from './helpers.js'
+import { uniqueName, defaultImage, defaultLabels, defaultRegion, sleep, waitForSandboxDeployed, retry, expectTtlCleared, createWhenNameFree, isSandboxMk31, isSlowTestEnabled } from './helpers.js'
 
 // The API rejects sandbox TTLs and ttl-max-age/ttl-idle policies under 5m, so
 // any test that has to wait out a TTL takes 5+ minutes: opt-in via RUN_SLOW_TTL.
@@ -64,7 +64,7 @@ describe('Sandbox Lifecycle and Expiration', () => {
       expect(await waitForTerminated(name)).toBe("TERMINATED")
 
       // Create a new sandbox with the same name
-      const secondSandbox = await SandboxInstance.create({name, region: defaultRegion, labels: defaultLabels})
+      const secondSandbox = await createWhenNameFree({name, region: defaultRegion, labels: defaultLabels})
       expect(secondSandbox.metadata.name).toBe(name)
       createdSandboxes.push(name)
 
@@ -99,7 +99,7 @@ describe('Sandbox Lifecycle and Expiration', () => {
       expect(retrievedSandbox.status).toBe("TERMINATED")
 
       // Create a new sandbox with the same name
-      const secondSandbox = await SandboxInstance.create({name, region: defaultRegion, labels: defaultLabels})
+      const secondSandbox = await createWhenNameFree({name, region: defaultRegion, labels: defaultLabels})
       expect(secondSandbox.metadata.name).toBe(name)
       createdSandboxes.push(name)
 
@@ -134,7 +134,7 @@ describe('Sandbox Lifecycle and Expiration', () => {
       expect(await waitForTerminated(name)).toBe("TERMINATED")
 
       // Create a new sandbox with the same name
-      const secondSandbox = await SandboxInstance.create({name, region: defaultRegion, labels: defaultLabels})
+      const secondSandbox = await createWhenNameFree({name, region: defaultRegion, labels: defaultLabels})
       expect(secondSandbox.metadata.name).toBe(name)
       createdSandboxes.push(name)
 
@@ -175,7 +175,7 @@ describe('Sandbox Lifecycle and Expiration', () => {
       expect(retrievedSandbox.status).toBe("TERMINATED")
 
       // Create a new sandbox with the same name
-      const secondSandbox = await SandboxInstance.create({name, region: defaultRegion, labels: defaultLabels})
+      const secondSandbox = await createWhenNameFree({name, region: defaultRegion, labels: defaultLabels})
       expect(secondSandbox.metadata.name).toBe(name)
       createdSandboxes.push(name)
 
