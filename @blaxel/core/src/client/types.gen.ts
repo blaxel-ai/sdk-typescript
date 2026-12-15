@@ -113,7 +113,7 @@ export type AgentSpecWritable = {
      * Region where the agent should be deployed (e.g. us-pdx-1, eu-lon-1). Required when volumes are attached.
      */
     region?: string;
-    repository?: Repository;
+    repository?: RepositoryWritable;
     revision?: RevisionConfiguration;
     runtime?: AgentRuntime;
     triggers?: TriggersWritable;
@@ -705,6 +705,10 @@ export type CustomDomainSpec = {
         [key: string]: string;
     };
     /**
+     * How the TLS certificate is validated. "dns" (default) requires the certificate validation CNAME records to be published; "http" validates over HTTP once the domain points to Blaxel and requires no validation record. HTTP validation is not available for wildcard domains (previews or "*." names) and cannot be changed after creation.
+     */
+    validationMethod?: 'dns' | 'http';
+    /**
      * Error message if verification failed
      */
     readonly verificationError?: string;
@@ -746,6 +750,10 @@ export type CustomDomainSpecWritable = {
     txtRecords?: {
         [key: string]: string;
     };
+    /**
+     * How the TLS certificate is validated. "dns" (default) requires the certificate validation CNAME records to be published; "http" validates over HTTP once the domain points to Blaxel and requires no validation record. HTTP validation is not available for wildcard domains (previews or "*." names) and cannot be changed after creation.
+     */
+    validationMethod?: 'dns' | 'http';
 };
 
 /**
@@ -1108,7 +1116,7 @@ export type ExpirationPolicy = {
      */
     type?: 'ttl-idle' | 'ttl-max-age' | 'date';
     /**
-     * Duration value for TTL policies (e.g., '30m', '24h', '7d', minimum '5m') or ISO 8601 date for date policies
+     * Duration value for TTL policies (e.g., '30m', '24h', '7d'; minimum '60s' for ttl-idle, '5m' for ttl-max-age) or ISO 8601 date for date policies
      */
     value?: string;
 };
@@ -2107,7 +2115,7 @@ export type JobListWritable = {
  */
 export type JobRuntime = {
     /**
-     * Percentage of VM RAM allocated for disk storage (tmpfs overlay). Valid range 10-95, default 50. Only applies to mk3.1 (microVM) generation.
+     * Percentage of VM RAM allocated for disk storage (tmpfs overlay). Valid range 10-95, default 80. Only applies to mk3.1 (microVM) generation.
      */
     diskPercent?: number;
     /**
@@ -2244,6 +2252,10 @@ export type LiteVolumeWritable = {
  */
 export type LiteVolumeMetadata = {
     createdAt?: string;
+    /**
+     * User or service account that created the volume.
+     */
+    createdBy?: string;
     displayName?: string;
     /**
      * Caller-owned identifier for external lookups.
@@ -2251,6 +2263,10 @@ export type LiteVolumeMetadata = {
     externalId?: string;
     name?: string;
     updatedAt?: string;
+    /**
+     * User or service account that last updated the volume.
+     */
+    updatedBy?: string;
 };
 
 /**
@@ -3244,13 +3260,13 @@ export type PreviewSpec = {
      */
     readonly region?: string;
     /**
-     * Those headers will be set in all requests to your preview. This is especially useful to set the Authorization header.
+     * Those headers will be set in all requests to your preview. This is especially useful to set the Authorization header. At most 20 headers and 8 KiB in total unless your quota allows more; X-Blaxel-* headers are reserved.
      */
     requestHeaders?: {
         [key: string]: string;
     };
     /**
-     * Those headers will be set in all responses of your preview. This is especially useful to set the CORS headers.
+     * Those headers will be set in all responses of your preview. This is especially useful to set the CORS headers. At most 20 headers and 8 KiB in total unless your quota allows more.
      */
     responseHeaders?: {
         [key: string]: string;
@@ -3290,13 +3306,13 @@ export type PreviewSpecWritable = {
      */
     public?: boolean;
     /**
-     * Those headers will be set in all requests to your preview. This is especially useful to set the Authorization header.
+     * Those headers will be set in all requests to your preview. This is especially useful to set the Authorization header. At most 20 headers and 8 KiB in total unless your quota allows more; X-Blaxel-* headers are reserved.
      */
     requestHeaders?: {
         [key: string]: string;
     };
     /**
-     * Those headers will be set in all responses of your preview. This is especially useful to set the CORS headers.
+     * Those headers will be set in all responses of your preview. This is especially useful to set the CORS headers. At most 20 headers and 8 KiB in total unless your quota allows more.
      */
     responseHeaders?: {
         [key: string]: string;
@@ -3410,6 +3426,20 @@ export type ProxyConfig = {
 };
 
 /**
+ * Standby behavior applied by the platform proxy while a matching request waits on its upstream response headers. Preview: requires the sandbox-standby feature on the workspace (listed by GET /features once enabled).
+ */
+export type ProxyStandby = {
+    /**
+     * Seconds a matching request must wait on its upstream response before the sandbox is put in standby. Defaults to 1.
+     */
+    afterSeconds?: number;
+    /**
+     * Whether to put the sandbox in standby while a matching request waits on its upstream response
+     */
+    enabled?: boolean;
+};
+
+/**
  * Routing rule that injects headers and body fields into requests matching the given destinations. Use destinations ["*"] for a global rule that applies to all proxied traffic.
  */
 export type ProxyTarget = {
@@ -3435,6 +3465,7 @@ export type ProxyTarget = {
     secrets?: {
         [key: string]: string;
     };
+    standby?: ProxyStandby;
 };
 
 export type PublicIp = {
@@ -3512,6 +3543,24 @@ export type Region = {
  * Repository
  */
 export type Repository = {
+    /**
+     * User who linked this GitHub repository. Set by the server once it has checked that this user can reach the repository through the Blaxel GitHub App; pushes to the repository only deploy an agent whose link has one. Any value sent by a client is ignored.
+     */
+    readonly linkedBy?: string;
+    /**
+     * Repository type
+     */
+    type?: string;
+    /**
+     * Repository URL
+     */
+    url?: string;
+};
+
+/**
+ * Repository
+ */
+export type RepositoryWritable = {
     /**
      * Repository type
      */
@@ -3740,6 +3789,7 @@ export type Sandbox = {
      * Time in seconds until the sandbox is automatically deleted based on TTL and lifecycle policies. Only present for sandboxes with lifecycle configured.
      */
     readonly expiresIn?: number;
+    forkedFrom?: SandboxForkOrigin;
     /**
      * Last time the sandbox was used (read-only, managed by the system)
      */
@@ -3763,8 +3813,9 @@ export type Sandbox = {
 export type SandboxWritable = {
     archive?: SandboxArchiveWritable;
     events?: CoreEventsWritable;
+    forkedFrom?: SandboxForkOrigin;
     metadata: MetadataWritable;
-    spec: SandboxSpec;
+    spec: SandboxSpecWritable;
     /**
      * Current state of the sandbox (read-only, managed by the system)
      */
@@ -3929,7 +3980,7 @@ export type SandboxDefinition = {
 };
 
 /**
- * Error response returned by the CreateSandbox endpoint with extended details about the failure
+ * Error response returned by the CreateSandbox and ForkSandbox endpoints with extended details about the failure
  */
 export type SandboxError = {
     /**
@@ -3966,6 +4017,20 @@ export type SandboxError = {
      * Workspace name where the sandbox creation was attempted
      */
     workspace?: string;
+};
+
+/**
+ * The sandbox (and snapshot, when there was one) a forked sandbox was created from. It is a link kept for context: the fork does not depend on either, and both may have been deleted since.
+ */
+export type SandboxForkOrigin = {
+    /**
+     * Name of the sandbox the fork was created from. For a fork of a snapshot, the sandbox that snapshot was captured from.
+     */
+    sandbox?: string;
+    /**
+     * Identifier of the snapshot the fork was created from. Empty when the fork copied the source sandbox's live state directly.
+     */
+    snapshotId?: string;
 };
 
 /**
@@ -4127,6 +4192,10 @@ export type SandboxRestoreResponse = {
  */
 export type SandboxRuntime = {
     /**
+     * Maximum share of the sandbox memory its filesystem can use, in percent (10-95). The filesystem is held in memory, so files written count against the sandbox memory. Defaults to 80. mk3.1 only. Immutable after creation.
+     */
+    diskPercent?: number;
+    /**
      * Environment variables injected into the sandbox. Supports Kubernetes EnvVar format with valueFrom references.
      */
     envs?: Array<Env>;
@@ -4135,7 +4204,7 @@ export type SandboxRuntime = {
      */
     expires?: string;
     /**
-     * Extra arguments for kernel selection. Supported keys: 'iptables', 'nfs' (mk3.0), 'tun', 'android' and 'landlock' (mk3.1). The android variant includes tun and iptables and cannot be combined with nfs. The landlock variant enables the Landlock LSM, includes tun and iptables, and cannot be combined with android or nfs. Android and landlock requests are rejected if routing selects mk3.0. Values: 'enabled' or 'disabled'. Determines which kernel variant the workload runs on. Immutable after creation.
+     * Extra arguments for kernel selection. Supported keys: 'iptables', 'nfs' (mk3.0), 'tun', 'android' and 'landlock' (mk3.1). The android variant includes tun and iptables and cannot be combined with nfs. The landlock variant enables the Landlock LSM, includes tun and iptables, and cannot be combined with android or nfs. Android and landlock requests are rejected if routing selects mk3.0. 'kernelExtensions' (mk3.1, android only for now) switches on the selected kernel's loadable modules and kernel tracing (eBPF, kprobes, perf); without it they are disabled, even for root. 'kernelPreview' (mk3.1) selects the preview kernel, the next kernel version offered before it becomes the default; it has the default kernel's features (iptables included), cannot be combined with landlock or nfs, and is rejected if routing selects mk3.0. Together with android it selects the android variant on the preview kernel (tun, iptables and a dedicated egress gateway included); without android it cannot be combined with tun or a dedicated egress gateway. Values: 'enabled' or 'disabled'. Determines which kernel variant the workload runs on. Immutable after creation.
      */
     extraArgs?: {
         [key: string]: string;
@@ -4149,6 +4218,59 @@ export type SandboxRuntime = {
      */
     memory?: number;
     ports?: Ports;
+    /**
+     * Build the image resolved to when the sandbox was created, as the image with its tag replaced by the build tag, followed by the build digest when one is recorded. Set by the platform at creation and kept while the instance runs; a value sent by a client is ignored.
+     */
+    readonly resolvedImage?: string;
+    /**
+     * Seconds the sandbox gets after a SIGUSR2 to prepare before it goes to standby (scale to zero). The workload can say it is done earlier by writing to $BLAXEL_STANDBY_READY_FILE. Defaults to 0: no signal, immediate standby.
+     */
+    standbyGracePeriodSeconds?: number;
+    /**
+     * Duration in seconds the pod needs to terminate gracefully. Defaults to 0 for immediate termination.
+     */
+    terminationGracePeriodSeconds?: number;
+    /**
+     * Max-age from creation: the sandbox is deleted this long after it is created, regardless of activity (not an idle timeout). Units s, m, h, d, w (e.g., '30m', '24h', '7d', '2w'), minimum '5m'. For idle-based cleanup, use a lifecycle expiration policy of type ttl-idle.
+     */
+    ttl?: string;
+};
+
+/**
+ * Runtime configuration defining how the sandbox VM is provisioned and its resource limits
+ */
+export type SandboxRuntimeWritable = {
+    /**
+     * Maximum share of the sandbox memory its filesystem can use, in percent (10-95). The filesystem is held in memory, so files written count against the sandbox memory. Defaults to 80. mk3.1 only. Immutable after creation.
+     */
+    diskPercent?: number;
+    /**
+     * Environment variables injected into the sandbox. Supports Kubernetes EnvVar format with valueFrom references.
+     */
+    envs?: Array<Env>;
+    /**
+     * Absolute expiration timestamp in ISO 8601 format when the sandbox will be deleted
+     */
+    expires?: string;
+    /**
+     * Extra arguments for kernel selection. Supported keys: 'iptables', 'nfs' (mk3.0), 'tun', 'android' and 'landlock' (mk3.1). The android variant includes tun and iptables and cannot be combined with nfs. The landlock variant enables the Landlock LSM, includes tun and iptables, and cannot be combined with android or nfs. Android and landlock requests are rejected if routing selects mk3.0. 'kernelExtensions' (mk3.1, android only for now) switches on the selected kernel's loadable modules and kernel tracing (eBPF, kprobes, perf); without it they are disabled, even for root. 'kernelPreview' (mk3.1) selects the preview kernel, the next kernel version offered before it becomes the default; it has the default kernel's features (iptables included), cannot be combined with landlock or nfs, and is rejected if routing selects mk3.0. Together with android it selects the android variant on the preview kernel (tun, iptables and a dedicated egress gateway included); without android it cannot be combined with tun or a dedicated egress gateway. Values: 'enabled' or 'disabled'. Determines which kernel variant the workload runs on. Immutable after creation.
+     */
+    extraArgs?: {
+        [key: string]: string;
+    };
+    /**
+     * Sandbox image to use. Can be a public Blaxel image (e.g., blaxel/base-image:latest) or a custom template image built with 'bl deploy'.
+     */
+    image?: string;
+    /**
+     * Memory allocation in megabytes. Also determines CPU allocation (CPU cores = memory in MB / 2048, e.g., 4096MB = 2 CPUs).
+     */
+    memory?: number;
+    ports?: Ports;
+    /**
+     * Seconds the sandbox gets after a SIGUSR2 to prepare before it goes to standby (scale to zero). The workload can say it is done earlier by writing to $BLAXEL_STANDBY_READY_FILE. Defaults to 0: no signal, immediate standby.
+     */
+    standbyGracePeriodSeconds?: number;
     /**
      * Duration in seconds the pod needs to terminate gracefully. Defaults to 0 for immediate termination.
      */
@@ -4364,7 +4486,7 @@ export type SandboxScheduleInput = {
      */
     command?: string;
     /**
-     * Environment variables to set for the process. May contain secrets, so values are encrypted at rest and masked in API responses unless an admin requests show_secrets=true.
+     * Environment variables to set for the process. May contain secrets, so values are encrypted at rest and masked in API responses.
      */
     env?: {
         [key: string]: string;
@@ -4606,6 +4728,80 @@ export type SandboxSpec = {
      * VPC name for the sandbox. Defaults to "default" when absent.
      */
     vpc?: string;
+};
+
+/**
+ * Configuration for a sandbox including its image, memory, ports, region, and lifecycle policies
+ */
+export type SandboxSpecWritable = {
+    /**
+     * When false, the sandbox is disabled and will not accept connections
+     */
+    enabled?: boolean;
+    lifecycle?: SandboxLifecycle;
+    network?: SandboxNetwork;
+    /**
+     * Region where the sandbox should be created (e.g. us-pdx-1, eu-lon-1). If not specified, defaults to the region closest to the user.
+     */
+    region?: string;
+    runtime?: SandboxRuntimeWritable;
+    volumes?: VolumeAttachments;
+    /**
+     * VPC name for the sandbox. Defaults to "default" when absent.
+     */
+    vpc?: string;
+};
+
+/**
+ * Workspace secret, referenced from proxy routing as {{SECRET:name}}. Values are write-only and can never be read back. Every upsert stores a new immutable version and the latest one is resolved at runtime, only for requests to its destinations.
+ */
+export type Secret = {
+    /**
+     * The date and time when the secret was first created
+     */
+    readonly createdAt?: string;
+    /**
+     * Destinations the secret resolves for, same syntax as routing destinations: a host, optionally followed by a path glob. The secret is never substituted toward any other destination.
+     */
+    destinations: Array<string>;
+    /**
+     * Case-sensitive secret name
+     */
+    name: string;
+    /**
+     * Delivery of the latest change to every region. Absent once every region applied it; PENDING while a region has not yet; DEGRADED when a region has been behind for more than 15 minutes; DELETING for a deleted secret not yet removed from every region.
+     */
+    status?: 'PENDING' | 'DEGRADED' | 'DELETING';
+    /**
+     * The date and time of the latest version
+     */
+    readonly updatedAt?: string;
+    /**
+     * Secret value. Write-only, never returned by the API
+     */
+    value?: string;
+};
+
+/**
+ * Workspace secret, referenced from proxy routing as {{SECRET:name}}. Values are write-only and can never be read back. Every upsert stores a new immutable version and the latest one is resolved at runtime, only for requests to its destinations.
+ */
+export type SecretWritable = {
+    /**
+     * Destinations the secret resolves for, same syntax as routing destinations: a host, optionally followed by a path glob. The secret is never substituted toward any other destination.
+     */
+    destinations: Array<string>;
+    /**
+     * Case-sensitive secret name
+     */
+    name: string;
+    /**
+     * Delivery of the latest change to every region. Absent once every region applied it; PENDING while a region has not yet; DEGRADED when a region has been behind for more than 15 minutes; DELETING for a deleted secret not yet removed from every region.
+     */
+    status?: 'PENDING' | 'DEGRADED' | 'DELETING';
+    /**
+     * Secret value. Write-only, never returned by the API
+     */
+    value?: string;
 };
 
 /**
@@ -5521,12 +5717,7 @@ export type GetAgentData = {
          */
         agentName: string;
     };
-    query?: {
-        /**
-         * Show secret values (requires workspace admin role)
-         */
-        show_secrets?: boolean;
-    };
+    query?: never;
     url: '/agents/{agentName}';
 };
 
@@ -6208,10 +6399,16 @@ export type CreateDriveData = {
 
 export type CreateDriveErrors = {
     /**
+     * Bad Request - Invalid drive, such as a missing spec or a region that does not hold drives
+     */
+    400: _Error;
+    /**
      * Unauthorized
      */
     401: unknown;
 };
+
+export type CreateDriveError = CreateDriveErrors[keyof CreateDriveErrors];
 
 export type CreateDriveResponses = {
     /**
@@ -6349,6 +6546,60 @@ export type CreateDriveAccessTokenResponses = {
 };
 
 export type CreateDriveAccessTokenResponse = CreateDriveAccessTokenResponses[keyof CreateDriveAccessTokenResponses];
+
+export type DeleteDriveFolderData = {
+    body?: never;
+    path: {
+        driveName: string;
+    };
+    query: {
+        /**
+         * Relative folder path ending in a slash, for example documents/reports/.
+         */
+        path: string;
+    };
+    url: '/drives/{driveName}/folders';
+};
+
+export type DeleteDriveFolderErrors = {
+    /**
+     * Invalid folder path
+     */
+    400: unknown;
+    /**
+     * Unauthorized
+     */
+    401: unknown;
+    /**
+     * Insufficient permissions, protected path, or drives feature disabled
+     */
+    403: unknown;
+    /**
+     * Drive not found
+     */
+    404: unknown;
+    /**
+     * Drive unavailable or requested path is not a folder
+     */
+    409: unknown;
+    /**
+     * Storage unavailable or deletion incomplete; retry to finish cleanup
+     */
+    502: unknown;
+    /**
+     * Deletion timed out and may be partially complete; retry to finish cleanup
+     */
+    504: unknown;
+};
+
+export type DeleteDriveFolderResponses = {
+    /**
+     * Folder and its contents deleted, or folder already absent
+     */
+    204: void;
+};
+
+export type DeleteDriveFolderResponse = DeleteDriveFolderResponses[keyof DeleteDriveFolderResponses];
 
 export type GetDriveByExternalIdData = {
     body?: never;
@@ -6702,12 +6953,7 @@ export type GetFunctionData = {
          */
         functionName: string;
     };
-    query?: {
-        /**
-         * Show secret values (requires workspace admin role)
-         */
-        show_secrets?: boolean;
-    };
+    query?: never;
     url: '/functions/{functionName}';
 };
 
@@ -6811,7 +7057,16 @@ export type ListFunctionRevisionsResponse = ListFunctionRevisionsResponses[keyof
 export type CleanupImagesData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Only report the image tags a cleanup would delete, without deleting anything.
+         */
+        dryRun?: boolean;
+        /**
+         * Never delete the most recently created tag of each image, so no image is removed completely.
+         */
+        keepLatest?: boolean;
+    };
     url: '/images';
 };
 
@@ -6821,13 +7076,46 @@ export type CleanupImagesResponses = {
      */
     200: {
         /**
-         * Number of images deleted
+         * Number of image tags deleted (with dryRun, to delete)
          */
         deleted?: number;
+        /**
+         * True when the cleanup stopped on its time limit before every unused image was deleted. Call it again to continue.
+         */
+        hasMore?: boolean;
+        /**
+         * Images the cleanup deleted tags from (with dryRun, would delete tags from)
+         */
+        images?: Array<{
+            /**
+             * True when no tag is left, so the image is removed completely
+             */
+            fullyRemoved?: boolean;
+            /**
+             * Number of tags the image keeps
+             */
+            keptTags?: number;
+            /**
+             * Image name
+             */
+            name?: string;
+            /**
+             * Image resource type
+             */
+            resourceType?: string;
+            /**
+             * Tags deleted (with dryRun, to delete)
+             */
+            tags?: Array<string>;
+        }>;
         /**
          * Result message
          */
         message?: string;
+        /**
+         * Number of unused images left for a next call
+         */
+        remaining?: number;
     };
 };
 
@@ -7002,6 +7290,38 @@ export type GetImageResponses = {
 };
 
 export type GetImageResponse = GetImageResponses[keyof GetImageResponses];
+
+export type CancelImageBuildData = {
+    body?: never;
+    path: {
+        /**
+         * Resource type (agents, functions, sandboxes, jobs)
+         */
+        resourceType: string;
+        /**
+         * Name of the container image repository
+         */
+        imageName: string;
+    };
+    query?: never;
+    url: '/images/{resourceType}/{imageName}/build';
+};
+
+export type CancelImageBuildErrors = {
+    /**
+     * no build of this image is queued or running
+     */
+    404: unknown;
+};
+
+export type CancelImageBuildResponses = {
+    /**
+     * the builds in progress were cancelled
+     */
+    204: void;
+};
+
+export type CancelImageBuildResponse = CancelImageBuildResponses[keyof CancelImageBuildResponses];
 
 export type ListImageSharesData = {
     body?: never;
@@ -7594,12 +7914,7 @@ export type GetJobData = {
          */
         jobId: string;
     };
-    query?: {
-        /**
-         * Show secret values (requires workspace admin role)
-         */
-        show_secrets?: boolean;
-    };
+    query?: never;
     url: '/jobs/{jobId}';
 };
 
@@ -8600,12 +8915,7 @@ export type GetSandboxData = {
          */
         sandboxName: string;
     };
-    query?: {
-        /**
-         * Show secret values (requires workspace admin role)
-         */
-        show_secrets?: boolean;
-    };
+    query?: never;
     url: '/sandboxes/{sandboxName}';
 };
 
@@ -8747,19 +9057,19 @@ export type ForkSandboxErrors = {
     /**
      * Bad request - Invalid fork parameters
      */
-    400: _Error;
+    400: SandboxError;
     /**
      * Not found - Source sandbox does not exist
      */
-    404: _Error;
+    404: SandboxError;
     /**
      * Conflict - Target sandbox already exists (only for type sandbox)
      */
-    409: _Error;
+    409: SandboxError;
     /**
      * Internal server error
      */
-    500: _Error;
+    500: SandboxError;
 };
 
 export type ForkSandboxError = ForkSandboxErrors[keyof ForkSandboxErrors];
@@ -9502,6 +9812,80 @@ export type GetSandboxScheduleMetricsResponses = {
 
 export type GetSandboxScheduleMetricsResponse = GetSandboxScheduleMetricsResponses[keyof GetSandboxScheduleMetricsResponses];
 
+export type DeleteSecretByQueryData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Name of the secret
+         */
+        name: string;
+    };
+    url: '/secrets';
+};
+
+export type DeleteSecretByQueryResponses = {
+    /**
+     * successful operation
+     */
+    200: Secret;
+};
+
+export type DeleteSecretByQueryResponse = DeleteSecretByQueryResponses[keyof DeleteSecretByQueryResponses];
+
+export type ListSecretsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/secrets';
+};
+
+export type ListSecretsResponses = {
+    /**
+     * successful operation
+     */
+    200: Array<Secret>;
+};
+
+export type ListSecretsResponse = ListSecretsResponses[keyof ListSecretsResponses];
+
+export type UpsertSecretData = {
+    body: SecretWritable;
+    path?: never;
+    query?: never;
+    url: '/secrets';
+};
+
+export type UpsertSecretResponses = {
+    /**
+     * successful operation
+     */
+    200: Secret;
+};
+
+export type UpsertSecretResponse = UpsertSecretResponses[keyof UpsertSecretResponses];
+
+export type DeleteSecretData = {
+    body?: never;
+    path: {
+        /**
+         * Name of the secret
+         */
+        secretName: string;
+    };
+    query?: never;
+    url: '/secrets/{secretName}';
+};
+
+export type DeleteSecretResponses = {
+    /**
+     * successful operation
+     */
+    200: Secret;
+};
+
+export type DeleteSecretResponse = DeleteSecretResponses[keyof DeleteSecretResponses];
+
 export type GetWorkspaceServiceAccountsData = {
     body?: never;
     path?: never;
@@ -9609,7 +9993,12 @@ export type DeleteWorkspaceServiceAccountData = {
          */
         clientId: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Also revoke every service account this one created, directly or through the service accounts it created, and every API key those service accounts created or own. Use it to end all access that started from a leaked credential. Safe to repeat if a call fails partway. Run it on the service account itself rather than after a plain delete, since the API keys of a service account that is already deleted can no longer be found. On a service account that provisions others, such as one used by CI or infrastructure as code, it also revokes every service account that one ever created.
+         */
+        cascade?: boolean;
+    };
     url: '/service_accounts/{clientId}';
 };
 
@@ -9634,6 +10023,19 @@ export type DeleteWorkspaceServiceAccountResponses = {
          * Service account name
          */
         name?: string;
+        /**
+         * Only with cascade. What was revoked along with this service account.
+         */
+        revoked?: {
+            /**
+             * IDs of the revoked API keys
+             */
+            api_keys?: Array<string>;
+            /**
+             * Client IDs of the revoked service accounts
+             */
+            service_accounts?: Array<string>;
+        };
         /**
          * Last update timestamp
          */
