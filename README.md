@@ -100,14 +100,12 @@ import { getWorkspaceFeatures, isFeatureNotEnabledError } from "@blaxel/core";
 
 const { data } = await getWorkspaceFeatures({ throwOnError: true });
 if (data.features?.fork) {
-  await sandbox.snapshots.create();
-}
-
-try {
-  await sandbox.snapshots.create();
-} catch (err) {
-  if (!isFeatureNotEnabledError(err, "fork")) throw err;
-  // continue without snapshots, or ask support to enable them
+  try {
+    await sandbox.snapshots.create();
+  } catch (err) {
+    if (!isFeatureNotEnabledError(err, "fork")) throw err;
+    // the feature was turned off since the check: continue without snapshots
+  }
 }
 ```
 
