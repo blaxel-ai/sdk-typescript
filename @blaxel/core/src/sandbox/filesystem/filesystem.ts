@@ -833,61 +833,47 @@ export class SandboxFileSystem extends SandboxAction {
     return data;
   }
 
+  /**
+   * Multipart upload of a local file, read part by part from disk. Never loads
+   * the whole file in memory, so files over Node's 2 GiB Buffer limit upload
+   * (a plain `readFileSync` throws ERR_FS_FILE_TOO_LARGE on them).
+   */
   private async uploadFileWithMultipart(path: string, filePath: string, fileSize: number, permissions: string = "0644"): Promise<SuccessResponse> {
     if (!fs) {
       throw new Error("File streaming upload is only supported in Node.js environments");
     }
 
-    const initResponse = await this.initiateMultipartUpload(path, permissions);
-    const uploadId = initResponse.uploadId;
-
-    if (!uploadId) {
-      throw new Error("Failed to get upload ID from initiate response");
-    }
-
+    const handle = await fs.promises.open(filePath, "r");
     try {
-      const numParts = Math.ceil(fileSize / CHUNK_SIZE);
-      const parts: Array<MultipartPartInfo> = [];
-      const fd = fs.openSync(filePath, 'r');
-
-      try {
-        for (let i = 0; i < numParts; i += MAX_PARALLEL_UPLOADS) {
-          const batch: Array<Promise<MultipartUploadPartResponse>> = [];
-
-          for (let j = 0; j < MAX_PARALLEL_UPLOADS && i + j < numParts; j++) {
-            const partNumber = i + j + 1;
-            const start = (partNumber - 1) * CHUNK_SIZE;
-            const end = Math.min(start + CHUNK_SIZE, fileSize);
-            const length = end - start;
-
-            const buffer = Buffer.alloc(length);
-            fs.readSync(fd, buffer, 0, length, start);
-            const chunk = new Blob([buffer]);
-
-            batch.push(this.uploadPart(uploadId, partNumber, chunk));
-          }
-
-          const batchResults = await Promise.all(batch);
-          parts.push(...batchResults);
+      return await this.uploadPartsWithMultipart(path, fileSize, async (start, end) => {
+        const length = end - start;
+        const buffer = Buffer.alloc(length);
+        const { bytesRead } = await handle.read(buffer, 0, length, start);
+        if (bytesRead !== length) {
+          throw new Error(`Failed to read ${filePath}: the file changed size during upload`);
         }
-      } finally {
-        fs.closeSync(fd);
-      }
-
-      parts.sort((a, b) => (a.partNumber ?? 0) - (b.partNumber ?? 0));
-
-      return await this.completeMultipartUpload(uploadId, parts);
-    } catch (error) {
-      try {
-        await this.abortMultipartUpload(uploadId);
-      } catch (abortError) {
-        // Log but don't throw - we want to throw the original error
-      }
-      throw error;
+        return new Blob([buffer]);
+      }, permissions);
+    } finally {
+      await handle.close();
     }
   }
 
   private async uploadWithMultipart(path: string, blob: Blob, permissions: string = "0644"): Promise<SuccessResponse> {
+    return this.uploadPartsWithMultipart(path, blob.size, (start, end) => blob.slice(start, end), permissions);
+  }
+
+  /**
+   * Upload `size` bytes as multipart parts. `readChunk(start, end)` returns the
+   * bytes of one part, read only when that part is about to upload, so at most
+   * one part per worker is held in memory.
+   */
+  private async uploadPartsWithMultipart(
+    path: string,
+    size: number,
+    readChunk: (start: number, end: number) => Blob | Promise<Blob>,
+    permissions: string = "0644",
+  ): Promise<SuccessResponse> {
     // Initiate multipart upload
 
     const initResponse = await this.initiateMultipartUpload(path, permissions);
@@ -899,7 +885,6 @@ export class SandboxFileSystem extends SandboxAction {
     }
 
     try {
-      const size = blob.size;
       const numParts = Math.ceil(size / CHUNK_SIZE);
       const parts: Array<MultipartPartInfo> = [];
 
@@ -929,13 +914,12 @@ export class SandboxFileSystem extends SandboxAction {
 
           const start = (partNumber - 1) * CHUNK_SIZE;
           const end = Math.min(start + CHUNK_SIZE, size);
-          const chunk = blob.slice(start, end);
-
-          // Slot acquired per-attempt inside the retry (see writeBinary): bounds
-          // concurrent part streams, not retry sequences; freed during backoff.
-          const doPart = () => this.uploadPart(uploadId, partNumber, chunk);
-          const partWithSlot = h2Domain ? () => withUploadSlot(h2Domain, doPart) : doPart;
           try {
+            const chunk = await readChunk(start, end);
+            // Slot acquired per-attempt inside the retry (see writeBinary): bounds
+            // concurrent part streams, not retry sequences; freed during backoff.
+            const doPart = () => this.uploadPart(uploadId, partNumber, chunk);
+            const partWithSlot = h2Domain ? () => withUploadSlot(h2Domain, doPart) : doPart;
             parts.push(await retryOnTransient(partWithSlot));
           } catch (error) {
             if (!stopped) {

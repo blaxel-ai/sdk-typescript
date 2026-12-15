@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import type {
   MultipartInitiateResponse,
   MultipartPartInfo,
@@ -27,6 +30,7 @@ type MultipartUploadHarness = {
     parts: Array<MultipartPartInfo>,
   ): Promise<SuccessResponse>;
   abortMultipartUpload(uploadId: string): Promise<SuccessResponse>;
+  writeBinary(path: string, content: string): Promise<SuccessResponse>;
 };
 
 function createMultipartHarness(): MultipartUploadHarness {
@@ -75,5 +79,74 @@ describe("SandboxFileSystem multipart upload failure handling", () => {
     expect(abortedUploadIds).toEqual(["upload-fail"]);
     expect(completeCalled).toBe(false);
     expect(uploadedParts).toContain(2);
+  });
+});
+
+describe("SandboxFileSystem.writeBinary from a local file path", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  function tempFile(bytes: Uint8Array): string {
+    const dir = mkdtempSync(join(tmpdir(), "bl-multipart-"));
+    dirs.push(dir);
+    const file = join(dir, "large.bin");
+    writeFileSync(file, bytes);
+    return file;
+  }
+
+  it("streams a file above the multipart threshold part by part from disk", async () => {
+    const filesystem = createMultipartHarness();
+    const size = 11 * 1024 * 1024 + 123;
+    const source = new Uint8Array(size);
+    for (let i = 0; i < size; i++) source[i] = (i * 31) % 251;
+    const file = tempFile(source);
+
+    const received = new Map<number, Uint8Array>();
+    let completedParts: MultipartPartInfo[] = [];
+    filesystem.initiateMultipartUpload = () => Promise.resolve({ uploadId: "upload-file" });
+    filesystem.uploadPart = async (_uploadId, partNumber, fileBlob) => {
+      received.set(partNumber, new Uint8Array(await fileBlob.arrayBuffer()));
+      return { partNumber, etag: `etag-${partNumber}` };
+    };
+    filesystem.completeMultipartUpload = (_uploadId, parts) => {
+      completedParts = parts;
+      return Promise.resolve({ message: "completed" });
+    };
+    filesystem.abortMultipartUpload = () => Promise.reject(new Error("must not abort"));
+
+    await expect(filesystem.writeBinary("/tmp/large.bin", file)).resolves.toEqual({
+      message: "completed",
+    });
+
+    expect(completedParts.map((part) => part.partNumber)).toEqual([1, 2, 3]);
+    const uploaded = Buffer.concat([1, 2, 3].map((n) => received.get(n)!));
+    expect(uploaded.length).toBe(size);
+    expect(uploaded.equals(Buffer.from(source))).toBe(true);
+  });
+
+  it("aborts the upload when the file shrinks while it is being read", async () => {
+    const filesystem = createMultipartHarness();
+    const file = tempFile(new Uint8Array(21 * 1024 * 1024));
+    const abortedUploadIds: string[] = [];
+
+    filesystem.initiateMultipartUpload = () => Promise.resolve({ uploadId: "upload-shrink" });
+    filesystem.uploadPart = async (_uploadId, partNumber) => {
+      // Truncate during part 1: parts 4-5 are read only after a worker frees up, so their reads come up short.
+      if (partNumber === 1) truncateSync(file, 1024);
+      await waitForPartUpload();
+      return { partNumber, etag: `etag-${partNumber}` };
+    };
+    filesystem.completeMultipartUpload = () => Promise.resolve({ message: "completed" });
+    filesystem.abortMultipartUpload = (uploadId) => {
+      abortedUploadIds.push(uploadId);
+      return Promise.resolve({ message: "aborted" });
+    };
+
+    await expect(filesystem.writeBinary("/tmp/large.bin", file)).rejects.toThrow(
+      "changed size during upload",
+    );
+    expect(abortedUploadIds).toEqual(["upload-shrink"]);
   });
 });
