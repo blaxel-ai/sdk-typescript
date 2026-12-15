@@ -1,4 +1,4 @@
-import { mkdtempSync, openSync, renameSync, rmSync, truncateSync, utimesSync, writeFileSync, writeSync, closeSync } from "node:fs";
+import { mkdtempSync, openSync, renameSync, statSync, rmSync, truncateSync, utimesSync, writeFileSync, writeSync, closeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -183,6 +183,44 @@ describe("SandboxFileSystem.writeBinary from a local file path", () => {
     );
     expect(completeCalled).toBe(false);
     expect(abortedUploadIds).toEqual(["upload-rewrite"]);
+  });
+
+  it("aborts the upload when an in-place rewrite restores the original mtime", async () => {
+    const filesystem = createMultipartHarness();
+    const file = tempFile(new Uint8Array(11 * 1024 * 1024));
+    // Whole-second mtime so the writer can restore it exactly.
+    const wholeSecond = Math.floor(Date.now() / 1000) - 60;
+    utimesSync(file, wholeSecond, wholeSecond);
+    const original = statSync(file);
+    const abortedUploadIds: string[] = [];
+    let completeCalled = false;
+
+    filesystem.initiateMultipartUpload = () => Promise.resolve({ uploadId: "upload-mtime" });
+    filesystem.uploadPart = async (_uploadId, partNumber) => {
+      if (partNumber === 1) {
+        const fd = openSync(file, "r+");
+        writeSync(fd, Buffer.from("rewritten"), 0, 9, 0);
+        closeSync(fd);
+        utimesSync(file, wholeSecond, wholeSecond);
+      }
+      await waitForPartUpload();
+      return { partNumber, etag: `etag-${partNumber}` };
+    };
+    filesystem.completeMultipartUpload = () => {
+      completeCalled = true;
+      return Promise.resolve({ message: "completed" });
+    };
+    filesystem.abortMultipartUpload = (uploadId) => {
+      abortedUploadIds.push(uploadId);
+      return Promise.resolve({ message: "aborted" });
+    };
+
+    await expect(filesystem.writeBinary("/tmp/large.bin", file)).rejects.toThrow(
+      "changed during upload",
+    );
+    expect(statSync(file).mtimeMs).toBe(original.mtimeMs);
+    expect(completeCalled).toBe(false);
+    expect(abortedUploadIds).toEqual(["upload-mtime"]);
   });
 
   it("uploads the original bytes when another file is renamed over the path", async () => {

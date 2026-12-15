@@ -854,7 +854,7 @@ export class SandboxFileSystem extends SandboxAction {
   /**
    * Multipart upload of an open local file, read part by part. Never loads the
    * whole file in memory. Each read must return its full range, and the file's
-   * size and modification time must not change before completion; otherwise
+   * size and modification times must not change before completion; otherwise
    * the upload is aborted rather than publishing a mix of two file versions.
    */
   private async uploadFileWithMultipart(
@@ -873,9 +873,11 @@ export class SandboxFileSystem extends SandboxAction {
       return new Blob([buffer]);
     }, permissions, async () => {
       const now = await handle.stat();
-      // Size and mtime only: an atomic rename over the path changes the open
-      // file's ctime (unlink) but not the bytes this handle reads.
-      if (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) {
+      // ctime also catches a rewrite that restored mtime. The exception is an
+      // atomic rename over the path: it unlinks the open file (ctime changes,
+      // link count drops) without touching the bytes this handle reads.
+      const unlinked = now.nlink < stat.nlink;
+      if (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs || (now.ctimeMs !== stat.ctimeMs && !unlinked)) {
         throw changed();
       }
     });
