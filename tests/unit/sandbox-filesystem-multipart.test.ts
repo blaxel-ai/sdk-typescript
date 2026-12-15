@@ -1,4 +1,4 @@
-import { mkdtempSync, openSync, rmSync, truncateSync, utimesSync, writeFileSync, writeSync, closeSync } from "node:fs";
+import { mkdtempSync, openSync, renameSync, rmSync, truncateSync, utimesSync, writeFileSync, writeSync, closeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -183,6 +183,31 @@ describe("SandboxFileSystem.writeBinary from a local file path", () => {
     );
     expect(completeCalled).toBe(false);
     expect(abortedUploadIds).toEqual(["upload-rewrite"]);
+  });
+
+  it("uploads the original bytes when another file is renamed over the path", async () => {
+    const filesystem = createMultipartHarness();
+    const size = 11 * 1024 * 1024;
+    const original = new Uint8Array(size).fill(7);
+    const file = tempFile(original);
+    const replacement = `${file}.new`;
+    writeFileSync(replacement, new Uint8Array(size).fill(9));
+
+    const received = new Map<number, Uint8Array>();
+    filesystem.initiateMultipartUpload = () => Promise.resolve({ uploadId: "upload-rename" });
+    filesystem.uploadPart = async (_uploadId, partNumber, fileBlob) => {
+      if (partNumber === 1) renameSync(replacement, file);
+      received.set(partNumber, new Uint8Array(await fileBlob.arrayBuffer()));
+      return { partNumber, etag: `etag-${partNumber}` };
+    };
+    filesystem.completeMultipartUpload = () => Promise.resolve({ message: "completed" });
+    filesystem.abortMultipartUpload = () => Promise.reject(new Error("must not abort"));
+
+    await expect(filesystem.writeBinary("/tmp/large.bin", file)).resolves.toEqual({
+      message: "completed",
+    });
+    const uploaded = Buffer.concat([...received.keys()].sort((a, b) => a - b).map((n) => received.get(n)!));
+    expect(uploaded.equals(Buffer.from(original))).toBe(true);
   });
 });
 
