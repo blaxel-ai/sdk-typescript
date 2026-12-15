@@ -247,6 +247,33 @@ describe("SandboxFileSystem.writeBinary from a local file path", () => {
     const uploaded = Buffer.concat([...received.keys()].sort((a, b) => a - b).map((n) => received.get(n)!));
     expect(uploaded.equals(Buffer.from(original))).toBe(true);
   });
+
+  it("uploads the original bytes when the source is rotated to a new name", async () => {
+    const filesystem = createMultipartHarness();
+    const size = 11 * 1024 * 1024;
+    const original = new Uint8Array(size).fill(5);
+    const file = tempFile(original);
+
+    const received = new Map<number, Uint8Array>();
+    filesystem.initiateMultipartUpload = () => Promise.resolve({ uploadId: "upload-rotate" });
+    filesystem.uploadPart = async (_uploadId, partNumber, fileBlob) => {
+      if (partNumber === 1) {
+        // Log rotation: move the open file away, start a new one at the path.
+        renameSync(file, `${file}.1`);
+        writeFileSync(file, new Uint8Array(size).fill(6));
+      }
+      received.set(partNumber, new Uint8Array(await fileBlob.arrayBuffer()));
+      return { partNumber, etag: `etag-${partNumber}` };
+    };
+    filesystem.completeMultipartUpload = () => Promise.resolve({ message: "completed" });
+    filesystem.abortMultipartUpload = () => Promise.reject(new Error("must not abort"));
+
+    await expect(filesystem.writeBinary("/tmp/large.bin", file)).resolves.toEqual({
+      message: "completed",
+    });
+    const uploaded = Buffer.concat([...received.keys()].sort((a, b) => a - b).map((n) => received.get(n)!));
+    expect(uploaded.equals(Buffer.from(original))).toBe(true);
+  });
 });
 
 describe("multipartChunkSize", () => {

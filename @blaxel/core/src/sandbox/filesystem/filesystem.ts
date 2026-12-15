@@ -1,5 +1,5 @@
 import { Sandbox } from "../../client/types.gen.js";
-import { fs } from "../../common/node.js";
+import { crypto, fs } from "../../common/node.js";
 import { settings } from "../../common/settings.js";
 import { withUploadSlot } from "../../common/h2fetch.js";
 import { isTransientResetError, retryOnTransientReset } from "../../common/transient-retry.js";
@@ -865,20 +865,35 @@ export class SandboxFileSystem extends SandboxAction {
     permissions: string = "0644",
   ): Promise<SuccessResponse> {
     const changed = () => new Error(`Failed to upload ${filePath}: the file changed during upload`);
-    return this.uploadPartsWithMultipart(path, stat.size, async (start, end) => {
+    const readRange = async (start: number, end: number): Promise<Buffer> => {
       const length = end - start;
       const buffer = Buffer.alloc(length);
       const { bytesRead } = await handle.read(buffer, 0, length, start);
       if (bytesRead !== length) throw changed();
+      return buffer;
+    };
+    const hasher = crypto;
+    if (!hasher) {
+      throw new Error("File streaming upload is only supported in Node.js environments");
+    }
+    const digest = (buffer: Buffer) => hasher.createHash("sha256").update(buffer).digest("hex");
+    // Digest of each uploaded range, kept to settle an ambiguous metadata change.
+    const uploaded = new Map<number, string>();
+
+    return this.uploadPartsWithMultipart(path, stat.size, async (start, end) => {
+      const buffer = await readRange(start, end);
+      uploaded.set(start, digest(buffer));
       return new Blob([buffer]);
     }, permissions, async () => {
       const now = await handle.stat();
-      // ctime also catches a rewrite that restored mtime. The exception is an
-      // atomic rename over the path: it unlinks the open file (ctime changes,
-      // link count drops) without touching the bytes this handle reads.
-      const unlinked = now.nlink < stat.nlink;
-      if (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs || (now.ctimeMs !== stat.ctimeMs && !unlinked)) {
-        throw changed();
+      if (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) throw changed();
+      if (now.ctimeMs === stat.ctimeMs) return;
+      // Only ctime moved: a rename or rotation (bytes intact) looks the same
+      // as a rewrite that restored mtime (bytes changed). Re-read the open
+      // file and compare each range with what was uploaded to tell them apart.
+      for (const [start, expected] of uploaded) {
+        const end = Math.min(start + multipartChunkSize(stat.size), stat.size);
+        if (digest(await readRange(start, end)) !== expected) throw changed();
       }
     });
   }
