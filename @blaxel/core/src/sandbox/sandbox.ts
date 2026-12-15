@@ -1,17 +1,20 @@
 import type http2 from "http2";
 import { archiveSandbox, createSandbox, createSandboxSnapshot, deleteSandbox, deleteSandboxSnapshot, type Env, forkSandbox, getSandbox, getSandboxByExternalId, listSandboxes, listSandboxSnapshots, type ListSandboxesData, restoreSandboxSnapshot, type SandboxForkResponse, type SandboxLifecycle, type Sandbox as SandboxModel, type SandboxRestoreResponse, type SandboxSnapshot, unarchiveSandbox, updateSandbox } from "../client/index.js";
 import { logger } from "../common/logger.js";
-import { backoffDelayMs } from "../common/transient-retry.js";
+import { isEdgeBlock, requestIdFromHeaders, retryAfterSeconds, shouldRetrySignal } from "../common/error-signals.js";
+import { ARCHIVE_POLL_MAX_INTERVAL_MS, backoffDelayMs } from "../common/transient-retry.js";
 import { createPaginatedList } from "../common/pagination.js";
 import { settings } from "../common/settings.js";
 import { SandboxCodegen } from "./codegen/index.js";
 import { SandboxDrive } from "./drive/index.js";
 import { describeDrift, driftWarning, type RequestedSandbox } from "./drift.js";
+import { type SandboxEnvsUpdate, updatedEnvs } from "./envs.js";
 import { SandboxFileSystem } from "./filesystem/index.js";
 import { SandboxNetwork } from "./network/index.js";
 import { SandboxPreviews } from "./preview.js";
 import { SandboxProcess } from "./process/index.js";
 import { SandboxDriveSetup, validateMountDrives } from "./mount-drives.js";
+import { invalidSandboxNameHint } from "./names.js";
 import { SandboxSchedules } from "./schedule.js";
 import { SandboxSnapshotsResource } from "./snapshot.js";
 import { SandboxSessions } from "./session.js";
@@ -76,7 +79,11 @@ export type SandboxArchiveOptions = {
   wait?: boolean;
   /** Give up after this many milliseconds. Defaults to 30 minutes. */
   maxWait?: number;
-  /** Milliseconds between two reads of the sandbox. Defaults to 2 seconds. */
+  /**
+   * Milliseconds between two reads of the sandbox until the operation starts.
+   * Defaults to 2 seconds. Later reads back off to at most 10 seconds (or
+   * `interval` if larger) plus a random jitter of up to one `interval`.
+   */
   interval?: number;
 };
 
@@ -157,6 +164,93 @@ export class SandboxCreationTimeoutError extends Error {
   }
 }
 
+const RESERVED_ERROR_KEYS = new Set(["message", "name", "stack", "body", "response", "toJSON", "constructor", "__proto__"]);
+
+/**
+ * Thrown when the control plane rejects `SandboxInstance.create` (and
+ * `createIfNotExists`). A real `Error` that also keeps every field of the
+ * API's error body as its own property (`code`, `status_code`, `reason`,
+ * `details`, ...), so code that read the plain body it replaced keeps working,
+ * and `JSON.stringify(err)` still gives that body.
+ *
+ * - `code`: the registered string code (`error_code`, else `code`), such as
+ *   `QUOTA_EXCEEDED` or `WORKSPACE_RATE_LIMIT_EXCEEDED`.
+ * - `status`: the HTTP status.
+ * - `requestId`: the body's `request_id` (the ID the platform logs the
+ *   failure under) when sent, else the edge request ID header.
+ * - `retryable`: the server's `X-Should-Retry` header, then the body's
+ *   `retryable` (false for `QUOTA_EXCEEDED`, true for the rate limits).
+ * - `retry_after`: seconds to wait when retryable, from `Retry-After` or the body.
+ * - `action`, `do_not`, `docs_url`, `dispatch_state` and
+ *   `safe_to_retry_request` when the API sends them.
+ */
+export class SandboxCreateError extends Error {
+  // Declared, not initialized: each field is an own property only when the
+  // response carries it, so the error serializes like the body it replaces.
+  /** The registered string code, or the body's `code` when it has none. */
+  declare readonly code?: string | number;
+  /** HTTP status of the rejection. */
+  declare readonly status?: number;
+  /** HTTP status, under the field name the control-plane body uses. */
+  declare readonly status_code?: number;
+  /** Request ID to quote to support: the body's `request_id`, else the edge header. */
+  declare readonly requestId?: string;
+  /** Whether the same request can succeed later; undefined when nothing says. */
+  declare readonly retryable?: boolean;
+  /** Seconds to wait before retrying, when the server says. */
+  declare readonly retry_after?: number;
+  /** The one next step the API suggests, when it sends one. */
+  declare readonly action?: string;
+  /** The tempting wrong move, when the API names one. */
+  declare readonly do_not?: string;
+  declare readonly docs_url?: string;
+  /** `not_dispatched`: nothing was created. `dispatched_unknown`: it may have been. */
+  declare readonly dispatch_state?: "not_dispatched" | "dispatched_unknown";
+  /** True only when retryable and nothing was dispatched. */
+  declare readonly safe_to_retry_request?: boolean;
+  /** The raw error body the API answered with. */
+  declare readonly body: unknown;
+  /** The HTTP response, for its headers. */
+  declare readonly response: Response | undefined;
+
+  constructor(fields: unknown, response: Response | undefined, body: unknown) {
+    const record = (typeof fields === "object" && fields !== null ? fields : {}) as Record<string, unknown>;
+    const status = response?.status ?? (typeof record.status_code === "number" ? record.status_code : undefined);
+    const message =
+      typeof record.message === "string" && record.message
+        ? record.message
+        : `Sandbox creation failed (HTTP ${status ?? "unknown status"}${typeof fields === "string" ? ", non-JSON body in err.body" : ""})`;
+    super(message);
+    Object.defineProperty(this, "name", { value: "SandboxCreateError", enumerable: false, configurable: true, writable: true });
+    Object.defineProperty(this, "body", { value: body, enumerable: false });
+    Object.defineProperty(this, "response", { value: response, enumerable: false });
+    const own = this as unknown as Record<string, unknown>;
+    for (const [key, value] of Object.entries(record)) {
+      // Never shadow a member of the error or its prototypes (toString, valueOf...).
+      if (!RESERVED_ERROR_KEYS.has(key) && !(key in own) && value !== undefined) own[key] = value;
+    }
+    const set = (key: string, value: unknown) => {
+      if (value !== undefined) own[key] = value;
+    };
+    set("code", registeredCode(record) ?? record.code);
+    set("status", status);
+    set("status_code", typeof record.status_code === "number" ? record.status_code : status);
+    set("retryable", shouldRetrySignal(response?.headers, record));
+    const bodyRequestId = typeof record.request_id === "string" && record.request_id ? record.request_id : undefined;
+    set("requestId", bodyRequestId ?? requestIdFromHeaders(response?.headers));
+  }
+
+  /** The error body fields, as the plain object this error replaces serialized. */
+  toJSON(): Record<string, unknown> {
+    return { ...(this as unknown as Record<string, unknown>), message: this.message };
+  }
+}
+
+/** True when `err` is a rejected sandbox creation (see {@link SandboxCreateError}). */
+export function isSandboxCreateError(err: unknown): err is SandboxCreateError {
+  return err instanceof SandboxCreateError;
+}
+
 /** True when `err` is a sandbox creation timeout (408 CREATION_TIMEOUT). */
 export function isCreationTimeoutError(err: unknown): err is SandboxCreationTimeoutError {
   return err instanceof SandboxCreationTimeoutError;
@@ -182,16 +276,312 @@ const isSandboxNotFound = (e: unknown): boolean => {
   return candidate.code === 404 || candidate.code === "404" || candidate.status === 404;
 };
 
+// A creation the control plane rejects at its credential check, in a way a new
+// attempt can fix: a generic 403 "Authorization failed" (code UNAUTHORIZED) when
+// it could not resolve the credentials, or a 503 AUTHENTICATION_UNAVAILABLE when
+// its credential store is unreachable. Both are answered before anything is
+// created, so sending the same request again is safe. A revoked token (401
+// TOKEN_REVOKED) or a missing workspace permission (UNAUTHORIZED_WORKSPACE) is
+// final and is not retried, and so is a key the API does not recognize
+// (AUTHENTICATION_FAILED, 403 on create). An API older than that code answers
+// an unknown key with the same 403 UNAUTHORIZED, so the retries stay few and the
+// final message asks to check the key.
+export const CREATE_AUTH_RETRIES = 2;
+const CREATE_AUTH_RETRY_BASE_DELAY_MS = 500;
+const CREATE_AUTH_RETRY_MAX_DELAY_MS = 2_000;
+const CREATE_RETRY_AFTER_MAX_MS = 10_000;
+
+// The registered code: a 403 WORKSPACE_ACCESS_DENIED may still carry code
+// UNAUTHORIZED, and must not be retried as a passing credential check failure.
+const errorCode = (e: unknown): unknown =>
+  typeof e === "object" && e !== null ? registeredCode(e as Record<string, unknown>) : undefined;
+
+const isTransientCreateAuthFailure = (response: Response | undefined, e: unknown): boolean =>
+  (response?.status === 403 && errorCode(e) === "UNAUTHORIZED") ||
+  (response?.status === 503 &&
+    errorCode(e) === "AUTHENTICATION_UNAVAILABLE" &&
+    retryDecision(response, e, "AUTHENTICATION_UNAVAILABLE").retryable === true);
+
+const QUOTAS_DOC_URL = "https://docs.blaxel.ai/Security/Quotas";
+
+const DEFAULT_RETRYABLE = new Map<string, boolean>([
+  ["QUOTA_EXCEEDED", false],
+  ["WORKSPACE_RATE_LIMIT_EXCEEDED", true],
+  ["RATE_LIMIT_EXCEEDED", true],
+  ["REGION_RATE_LIMIT_EXCEEDED", true],
+  ["AUTHENTICATION_UNAVAILABLE", true],
+  ["AUTHENTICATION_FAILED", false],
+  ["REQUEST_BLOCKED", false],
+]);
+
+type RetryDecision = { retryable: boolean | undefined; wait: number | undefined };
+
+function retryDecision(response: Response | undefined, body: unknown, code: string | undefined): RetryDecision {
+  const retryable = shouldRetrySignal(response?.headers, body) ?? (code === undefined ? undefined : DEFAULT_RETRYABLE.get(code));
+  return { retryable, wait: retryable ? retryAfterSeconds(response?.headers, body) : undefined };
+}
+
+const retryFields = ({ retryable, wait }: RetryDecision) => ({ retryable, retry_after: wait });
+
+function retryAdvice({ retryable, wait }: RetryDecision, notRetryable: string, fallback = "retry with backoff"): string {
+  if (!retryable) return notRetryable;
+  return wait === undefined ? fallback : `retry after ${wait} s`;
+}
+
+function serverMessage(body: Record<string, unknown>): string {
+  const nested = typeof body.error === "object" && body.error !== null ? (body.error as { message?: unknown }).message : body.error;
+  for (const value of [body.message, nested]) {
+    if (typeof value === "string" && value) return value;
+  }
+  return "";
+}
+
+// A 403 with no JSON error body: not a quota. The request was blocked or
+// throttled before the API could answer it, for example by an edge rate limit
+// or firewall block (can be a text or HTML page). That is an empty or non-JSON body, possibly with the
+// line the authentication interceptor appends, or an empty JSON object holding
+// only the `documentation` field that interceptor adds.
+const isNonApiErrorBody = (e: unknown): boolean => {
+  if (e === undefined || e === null || typeof e === "string") return true;
+  return typeof e === "object" && Object.keys(e).every((key) => key === "documentation");
+};
+
+const EDGE_BLOCKED_MESSAGE =
+  "HTTP 403 without a JSON error body: not a quota. The request was blocked or throttled before the API could answer it, " +
+  "for example by an edge rate limit or firewall block. " +
+  "Slow down and retry after about 60 s. Blaxel quota and permission errors carry a JSON error code";
+
+const RATE_LIMIT_REASONS: Record<string, string> = {
+  WORKSPACE_RATE_LIMIT_EXCEEDED: "too many creations in flight in this workspace",
+  // The region's limit: RATE_LIMIT_EXCEEDED on older APIs, REGION_RATE_LIMIT_EXCEEDED since.
+  RATE_LIMIT_EXCEEDED: "the region's creation rate limit was reached",
+  REGION_RATE_LIMIT_EXCEEDED: "the region's creation rate limit was reached",
+};
+
+// The error a rejected creation is thrown with: the API's error body, with a
+// message that says what to do for the failures callers can act on. Quota and
+// rate-limit errors need opposite handling: QUOTA_EXCEEDED (HTTP 429 for an
+// account quota, and for one ephemeral volume over the per-volume maximum on
+// PUT /sandboxes/{name} and jobs; create and fork answer that one with 400) does
+// not clear by retrying the same request; the rate-limit codes clear on their
+// own. `retryable` says which; the SDK itself retries none of them.
+// A 403 REQUEST_BLOCKED: the edge firewall refused the request before the API
+// read it. Not a quota and not a credential problem; not retried.
+const REQUEST_BLOCKED_DEFAULT_ACTION =
+  "send a User-Agent header and slow down; do not rotate the API key, it was never checked";
+
+// The registered string code: `error_code` (sent next to `code`, which holds the
+// HTTP status on most /v0 bodies), else a string `code`.
+function registeredCode(body: Record<string, unknown>): string | undefined {
+  const sources = [body, body.error, body.details].map((source) =>
+    typeof source === "object" && source !== null ? (source as Record<string, unknown>) : {},
+  );
+  const registered = sources.map((source) => source.error_code).find((value) => typeof value === "string" && value);
+  const code = sources.slice(0, 2).map((source) => source.code).find((value) => typeof value === "string" && value);
+  return typeof registered === "string" ? registered : typeof code === "string" ? code : undefined;
+}
+
+// A string field of the API's error: in the `error` envelope, else at the top level.
+function serverField(body: { error?: unknown } & Record<string, unknown>, key: string): string | undefined {
+  const nested = (typeof body.error === "object" && body.error !== null ? body.error : {}) as Record<string, unknown>;
+  for (const source of [nested, body]) {
+    const value = source[key];
+    if (typeof value === "string" && value) return value;
+  }
+  return undefined;
+}
+
+// The API's next step for a code the SDK has no advice of its own for: its
+// `action`, then its `docs_url`.
+function nextStep(action: string | undefined, docsUrl: string | undefined): string {
+  const step = action ? action.trim().replace(/\.+$/, "") : "";
+  if (docsUrl && !step.includes(docsUrl)) return step ? `${step}: ${docsUrl}` : docsUrl;
+  return step;
+}
+
+function requestBlockedMessage(text: string, action: string): string {
+  return (
+    `${text} (HTTP 403 REQUEST_BLOCKED: blocked at the edge before the API read the request; ` +
+    `not a quota and not an API key problem; ${action})`
+  );
+}
+
+function createErrorBody(response: Response | undefined, e: unknown, sandboxName: string | undefined, attempts: number): unknown {
+  const status = response?.status;
+  if (status === 403 && isEdgeBlock(e, response?.headers)) {
+    const blocked = typeof e === "object" && e !== null ? (e as Record<string, unknown>) : {};
+    return {
+      status_code: 403,
+      ...blocked,
+      code: "REQUEST_BLOCKED",
+      ...retryFields(retryDecision(response, blocked, "REQUEST_BLOCKED")),
+      message: requestBlockedMessage(
+        serverMessage(blocked) || "Request blocked",
+        serverField(blocked, "action") ?? REQUEST_BLOCKED_DEFAULT_ACTION,
+      ),
+    };
+  }
+  if (status === 403 && isNonApiErrorBody(e)) {
+    return { message: EDGE_BLOCKED_MESSAGE, status_code: 403 };
+  }
+  if (typeof e !== "object" || e === null) return e;
+  const body = e as Record<string, unknown>;
+  const code = registeredCode(body);
+  const message = serverMessage(body);
+  const decision = retryDecision(response, body, code);
+  const retry = retryFields(decision);
+  if ((status === 429 || status === 400) && code === "QUOTA_EXCEEDED") {
+    const notRetryable =
+      status === 400
+        ? "not retryable as is; request a smaller volume or raise the quota"
+        : "not retryable until usage drops, the request asks for less (such as a smaller volume), or the quota is raised";
+    return {
+      ...body,
+      ...retry,
+      message: `${message || "Quota exceeded"} (HTTP ${status} QUOTA_EXCEEDED: ${retryAdvice(decision, notRetryable)}: ${QUOTAS_DOC_URL})`,
+    };
+  }
+  if (status === 429 && code !== undefined && Object.hasOwn(RATE_LIMIT_REASONS, code)) {
+    return {
+      ...body,
+      ...retry,
+      message:
+        `${message || "Rate limit exceeded"} (HTTP 429 ${code}: ${RATE_LIMIT_REASONS[code]}; ` +
+        `${retryAdvice(decision, "the server says not to retry")})`,
+    };
+  }
+  if (status === 503 && code === "AUTHENTICATION_UNAVAILABLE") {
+    return {
+      ...body,
+      ...retry,
+      message:
+        `${message || "Unable to verify credentials"} (HTTP 503 AUTHENTICATION_UNAVAILABLE: the API could not check ` +
+        `credentials for a moment; not a credential or permission error; ${retryAdvice(decision, "the server says not to retry", "retry in a few seconds")})`,
+    };
+  }
+  if ((status === 401 || status === 403) && code === "AUTHENTICATION_FAILED") {
+    return {
+      ...body,
+      ...retry,
+      message:
+        `${message || "This API key is not valid"} (HTTP ${status} AUTHENTICATION_FAILED: this API key is not valid; ` +
+        `${retryAdvice(decision, "not retried, the same key is refused every time")}). Check the API key the SDK sends (BL_API_KEY) for a typo or a ` +
+        "missing part; if it was deleted, create a new one in the Blaxel Console.",
+    };
+  }
+  if (status === 403 && code === "UNAUTHORIZED") {
+    let workspace = "";
+    try {
+      workspace = settings.workspace;
+    } catch {
+      // No credentials resolved: leave the workspace out of the message.
+    }
+    const current = workspace ? `; current workspace: '${workspace}'` : "";
+    return {
+      ...body,
+      ...retry,
+      message:
+        `${message || "Authorization failed"} (HTTP 403 ${code}, after ${attempts} attempts). ` +
+        "The API answers this way both for a key it does not recognize and when its credential check fails for a moment. " +
+        `Check the credentials and workspace the SDK uses (BL_API_KEY and BL_WORKSPACE, or \`bl login\`${current}); if they are right, retry in a few seconds.`,
+    };
+  }
+  const tagged = withStatusAndCode(message, status, code ?? body.code, nextStep(serverField(body, "action"), serverField(body, "docs_url")));
+  if (status === 400) {
+    const hint = invalidSandboxNameHint(sandboxName);
+    if (hint) {
+      const sentence = tagged && !/[.!?]$/.test(tagged) ? `${tagged}.` : tagged;
+      return { ...body, ...retry, message: sentence ? sentence + hint : hint.trim() };
+    }
+  }
+  return { ...body, ...retry, message: tagged };
+}
+
+// "<message> (HTTP <status> <CODE>: <next step>)", so the message alone names
+// what the API answered and the next step it gives; left as is when it already
+// names the status.
+function withStatusAndCode(message: string, status: number | undefined, code: unknown, next = ""): string {
+  if (status === undefined || message.includes(`HTTP ${status}`)) return message;
+  // A numeric `code` is the HTTP status again (older /v0 bodies): leave it out.
+  let tag = typeof code === "string" && code ? `HTTP ${status} ${code}` : `HTTP ${status}`;
+  if (next) tag += `: ${next}`;
+  return message ? `${message} (${tag})` : tag;
+}
+
+// The error a rejected creation is thrown with: a SandboxCreateError carrying
+// the fields above.
+function createError(response: Response | undefined, e: unknown, sandboxName: string | undefined, attempts: number): SandboxCreateError {
+  return new SandboxCreateError(createErrorBody(response, e, sandboxName, attempts), response, e);
+}
+
+// Without a region the control plane picks one; say so once per process
+// instead of on every create.
+let regionNoticeShown = false;
+
+function notifyRegionUnset() {
+  if (regionNoticeShown) return;
+  regionNoticeShown = true;
+  console.warn(
+    "SandboxInstance.create: no region set, so the platform picks one for the sandbox. " +
+    "Set 'region' in the sandbox configuration or the BL_REGION environment variable (e.g. 'us-pdx-1', 'eu-lon-1', 'us-was-1') to choose it; " +
+    "'region' will become required in a future version. This notice is shown once per process."
+  );
+}
+
+/**
+ * A Blaxel sandbox: a lightweight VM that runs commands, holds files and
+ * serves ports. It scales to zero when idle and resumes with its memory,
+ * processes and filesystem intact.
+ *
+ * Get one with the static methods (`create`, `createIfNotExists`, `get`,
+ * `list`), then work inside it through its subsystems: `fs` for files,
+ * `process` for commands, `previews` and `sessions` for URLs, `drives` for
+ * drive mounts, `snapshots`, `schedules`, `network`, `codegen` and `system`.
+ * Authentication comes from the environment (`BL_WORKSPACE` and
+ * `BL_API_KEY`) or from the Blaxel CLI login in `~/.blaxel/config.yaml`.
+ *
+ * @example
+ * ```typescript
+ * import { SandboxInstance } from "@blaxel/core";
+ *
+ * const sandbox = await SandboxInstance.createIfNotExists({
+ *   name: "my-sandbox",
+ *   image: "blaxel/base-image:latest",
+ *   memory: 4096,
+ *   region: "us-pdx-1",
+ *   lifecycle: { expirationPolicies: [{ type: "ttl-idle", value: "30m", action: "delete" }] },
+ * });
+ *
+ * await sandbox.fs.write("/app/hello.txt", "Hello, world");
+ * const result = await sandbox.process.exec({
+ *   command: "cat /app/hello.txt",
+ *   waitForCompletion: true,
+ * });
+ * console.log(result.exitCode, result.stdout);
+ *
+ * await sandbox.delete();
+ * ```
+ */
 export class SandboxInstance {
+  /** Files: read, write, list, search, watch and copy files in the sandbox. */
   fs: SandboxFileSystem;
+  /** Call a server listening on a sandbox port. */
   network: SandboxNetwork;
+  /** Commands: run, wait for, stream the logs of and stop processes in the sandbox. */
   process: SandboxProcess;
+  /** Public or token-protected URLs that expose a sandbox port. */
   previews: SandboxPreviews;
+  /** Commands the platform runs in the sandbox on a cron schedule, at a set time or after a delay. */
   schedules: SandboxSchedules;
+  /** Short-lived URLs and tokens to reach the sandbox API without an API key. */
   sessions: SandboxSessions;
+  /** AI-assisted code edits and file ranking (needs a provider key in the sandbox). */
   codegen: SandboxCodegen;
+  /** Maintenance of the sandbox API itself, such as upgrades. */
   system: SandboxSystem;
+  /** Mount and unmount drives inside the sandbox. */
   drives: SandboxDrive;
+  /** Create, list, get, restore and delete the snapshots captured from this sandbox. */
   snapshots: SandboxSnapshotsResource;
   h2Session: http2.ClientHttp2Session | null;
 
@@ -209,22 +599,31 @@ export class SandboxInstance {
     this.h2Session = null;
   }
 
+  /** Name, display name, labels, external ID and URL of the sandbox. */
   get metadata() {
     return this.sandbox.metadata;
   }
 
+  /**
+   * Deployment status when this instance was read, such as `DEPLOYING`,
+   * `DEPLOYED`, `FAILED`, `ARCHIVED` or `TERMINATED`. It is not refreshed:
+   * call `SandboxInstance.get()` for the current value.
+   */
   get status() {
     return this.sandbox.status;
   }
 
+  /** Lifecycle events recorded for the sandbox. */
   get events() {
     return this.sandbox.events;
   }
 
+  /** Configuration of the sandbox: region, runtime (image, memory, ports, envs, ttl), volumes, lifecycle and network. */
   get spec() {
     return this.sandbox.spec;
   }
 
+  /** When the sandbox was last used, as recorded by the platform when this instance was read. */
   get lastUsedAt() {
     return this.sandbox.lastUsedAt;
   }
@@ -239,6 +638,7 @@ export class SandboxInstance {
     return this.sandbox.errors ?? [];
   }
 
+  /** Edge domain the HTTP/2 connection to this sandbox goes through, or null when HTTP/2 is not used. */
   get h2Domain() {
     return this.sandbox.h2Domain ?? null;
   }
@@ -268,6 +668,10 @@ export class SandboxInstance {
     return `any.${region}.${edgeSuffix}`;
   }
 
+  /**
+   * Seconds until the sandbox is deleted by its TTL and lifecycle policies,
+   * as of when this instance was read. Undefined when none is configured.
+   */
   get expiresIn() {
     return this.sandbox.expiresIn;
   }
@@ -380,24 +784,75 @@ export class SandboxInstance {
   }
 
   /* eslint-disable */
+  /**
+   * Does nothing but log a warning and return this sandbox: `create()`
+   * resolves once the sandbox can be used.
+   *
+   * @deprecated No longer needed; remove the call.
+   */
   async wait({ maxWait = 60000, interval = 1000 }: { maxWait?: number, interval?: number } = {}) {
     logger.warn("⚠️  Warning: sandbox.wait() is deprecated. You don't need to wait for the sandbox to be deployed anymore.");
     return this;
   }
 
+  /**
+   * Create a sandbox and return it once it is ready to use.
+   *
+   * Pass the shorthand `SandboxCreateConfiguration` (`name`, `image`,
+   * `memory`, `region`, `envs`, `ports`, `ttl`, `lifecycle`, ...) or a full
+   * `Sandbox` model. Unset fields get the SDK defaults: image
+   * `blaxel/base-image:latest`, 4096 MB of memory and the region from
+   * `BL_REGION` (without one, the platform picks the region). Without a name
+   * the platform assigns one.
+   *
+   * Names are lowercase letters, digits and single hyphens, at most
+   * SANDBOX_NAME_MAX_LENGTH (49) characters, like `my-sandbox-1`; other names,
+   * and lifecycle durations under the minimums (`ttl` and `ttl-max-age` 5m,
+   * `ttl-idle` 60s), are rejected with HTTP 400. The SDK never renames a
+   * sandbox: to name one after an external id such as `sesn_01AbC`, pass the id
+   * through `sanitizeSandboxName` first (`isValidSandboxName` checks a name). A
+   * name already held by a live sandbox is rejected with HTTP 409: use
+   * `createIfNotExists()` to get that sandbox back instead.
+   *
+   * A creation rejected by a transient authentication failure (403
+   * `UNAUTHORIZED` or 503 `AUTHENTICATION_UNAVAILABLE`, both answered before
+   * anything is created) is sent again up to CREATE_AUTH_RETRIES times with a
+   * short backoff, or after the server's Retry-After. A 503
+   * `AUTHENTICATION_UNAVAILABLE` that persists is thrown with `retryable` and
+   * `retry_after` (seconds) set; it is not a credential or permission error.
+   *
+   * @param sandbox - Shorthand configuration or full `Sandbox` model. Optional: all defaults apply when omitted.
+   * @param options - `timeout` (whole seconds, 1 to 50) to cancel a creation that takes too long, `safe` (default false) to check the sandbox answers and delete it if it does not, and `mountDrives` to mount drives as part of the creation.
+   * @returns The new sandbox.
+   * @throws SandboxCreationTimeoutError when `timeout` elapses before the sandbox is ready; the name is free again.
+   * @see https://docs.blaxel.ai/Sandboxes/Lifecycle-recipe for choosing between ttl, ttl-idle, ttl-max-age and date policies.
+   *
+   * @example
+   * ```typescript
+   * const sandbox = await SandboxInstance.create({
+   *   name: "build-42",
+   *   image: "blaxel/base-image:latest",
+   *   memory: 8192,
+   *   region: "us-pdx-1",
+   *   envs: [{ name: "NODE_ENV", value: "production" }],
+   *   ports: [{ name: "web", target: 3000 }],
+   *   ttl: "2h",
+   * });
+   * ```
+   */
   static async create(sandbox?: SandboxModel | SandboxCreateConfiguration, options: SandboxCreateOptions = {}) {
     const { mountDrives = [], createIfNotExist = false } = options;
     validateCreateOptions(options);
     validateMountDrives(mountDrives, createIfNotExist);
     const { model, requested } = SandboxInstance.toSandboxModel(sandbox);
-    if (!mountDrives.length) return SandboxInstance.createSandboxInstance(model, options, requested);
+    if (!mountDrives.length) return SandboxInstance.createSandboxInstance(model, requested, options);
     // Drives are set up alongside the sandbox, in the region this request sends (if it
     // sends none, the control plane picks one and new drives wait for the sandbox).
     const drives = new SandboxDriveSetup(mountDrives, model.spec?.region);
     drives.start();
     let instance: SandboxInstance;
     try {
-      instance = await SandboxInstance.createSandboxInstance(model, options, requested);
+      instance = await SandboxInstance.createSandboxInstance(model, requested, options);
     } catch (err) {
       throw await drives.discard(err);
     }
@@ -406,14 +861,10 @@ export class SandboxInstance {
   }
 
   /**
-   * The creation request body, with the SDK's defaults (image, memory, region
-   * from BL_REGION) applied, alongside the `requested` snapshot of exactly what
-   * the caller asked for (read before defaults fill the gaps) that
-   * `createIfNotExists` drift-checks against the returned sandbox.
+   * The creation request body, with the SDK's defaults (image, memory, region from BL_REGION) applied,
+   * plus what the caller explicitly asked for (before defaults).
    */
-  private static toSandboxModel(
-    sandbox?: SandboxModel | SandboxCreateConfiguration,
-  ): { model: SandboxModel; requested: RequestedSandbox } {
+  private static toSandboxModel(sandbox?: SandboxModel | SandboxCreateConfiguration): { model: SandboxModel; requested: RequestedSandbox } {
     // No client-side default name: when the caller omits a name we send the
     // creation without metadata.name so the server can assign one and unnamed
     // creations become eligible for warm sandbox pools (ENG-3931).
@@ -439,7 +890,8 @@ export class SandboxInstance {
       'labels' in sandbox ||
       'extraArgs' in sandbox ||
       'terminationGracePeriodSeconds' in sandbox ||
-      'standbyGracePeriodSeconds' in sandbox
+      'standbyGracePeriodSeconds' in sandbox ||
+      'dockerConfig' in sandbox
     ) {
       if (!sandbox) sandbox = {} as SandboxCreateConfiguration
       requested = { image: sandbox.image, memory: sandbox.memory, region: sandbox.region, envs: normalizeEnvs(sandbox.envs) }
@@ -452,17 +904,14 @@ export class SandboxInstance {
       const ttl = sandbox.ttl;
       const expires = sandbox.expires;
       const region = sandbox.region || settings.region;
-      if (!region) {
-        console.warn(
-          "SandboxInstance.create: 'region' is not set. In a future version, 'region' will be a required parameter. " +
-          "Please specify a region (e.g. 'us-pdx-1', 'eu-lon-1', 'us-was-1') in the sandbox configuration or set the BL_REGION environment variable."
-        );
-      }
+      if (!region) notifyRegionUnset();
       const lifecycle = sandbox.lifecycle;
       const network = sandbox.network;
       const snapshotEnabled = sandbox.snapshotEnabled;
       const extraArgs = sandbox.extraArgs;
       const { terminationGracePeriodSeconds, standbyGracePeriodSeconds } = sandbox;
+      // Not in the generated SandboxRuntime: the API reads it from the raw body, like the CLI sends it.
+      const dockerConfig = typeof sandbox.dockerConfig === "object" ? JSON.stringify(sandbox.dockerConfig) : sandbox.dockerConfig;
 
       sandbox = {
         metadata: { name: sandbox.name, labels: sandbox.labels, externalId: sandbox.externalId },
@@ -478,6 +927,7 @@ export class SandboxInstance {
             extraArgs,
             terminationGracePeriodSeconds,
             standbyGracePeriodSeconds,
+            dockerConfig,
           },
           volumes: volumes,
           lifecycle: lifecycle,
@@ -512,7 +962,7 @@ export class SandboxInstance {
     return { model: sandbox, requested };
   }
 
-  private static async createSandboxInstance(sandbox: SandboxModel, options: SandboxCreateOptions, requested: RequestedSandbox) {
+  private static async createSandboxInstance(sandbox: SandboxModel, requested: RequestedSandbox, options: SandboxCreateOptions) {
     const { safe = false, createIfNotExist = false } = options;
     const { timeout } = validateCreateOptions(options);
     const edgeDomain = SandboxInstance.edgeDomainForRegion(sandbox.spec?.region);
@@ -523,12 +973,8 @@ export class SandboxInstance {
     }
 
     const headers = timeout !== undefined ? { [CREATION_TIMEOUT_HEADER]: String(timeout) } : undefined;
-    const [createResult, h2Session] = await Promise.all([
-      createSandbox({
-        body: sandbox,
-        query: createIfNotExist ? { createIfNotExist } : undefined,
-        headers,
-      }),
+    const [{ result: createResult, attempts }, h2Session] = await Promise.all([
+      SandboxInstance.sendCreate(sandbox, createIfNotExist, headers, timeout),
       edgeDomain && !settings.disableH2 ? import("../common/h2pool.js").then(({ h2Pool }) => h2Pool.get(edgeDomain)).catch(() => null) : Promise.resolve(null),
     ]);
     let data = createResult.data;
@@ -540,17 +986,26 @@ export class SandboxInstance {
       if (createResult.response.status === 504 && name) {
         // The edge gave up on the connection but the creation is still running
         // server-side; wait for the record instead of failing (ENG-3662).
-        data = await SandboxInstance.waitAfterCreateGatewayTimeout(name, createResult.error);
+        data = await SandboxInstance.waitAfterCreateGatewayTimeout(name, createResult.response, createResult.error, attempts);
       } else {
-        throw createResult.error;
+        throw createError(createResult.response, createResult.error, name, attempts);
       }
     }
     if (createIfNotExist) SandboxInstance.warnOnDrift(requested, data)
-    // Inject the H2 session into the config so subsystems can use it
-    const config = { ...data, h2Session, h2Domain: settings.disableH2 ? null : edgeDomain } as SandboxConfiguration;
-    const instance = new SandboxInstance(config);
-    instance.h2Session = h2Session;
-    // Note: H2 session already attached via Promise.all above, no need for attachH2Session()
+    const instance = new SandboxInstance({ ...data } as SandboxConfiguration);
+    // The edge is picked from the region the sandbox landed in: without a region in
+    // the request the platform chooses one, and createIfNotExist may hand back a
+    // sandbox living elsewhere. The session warmed during the API call is reused
+    // when it matches; otherwise one is opened for the sandbox's own region.
+    const sandboxDomain = SandboxInstance.edgeDomainForRegion(instance.spec?.region) ?? edgeDomain;
+    if (sandboxDomain && !settings.disableH2) {
+      const session = sandboxDomain === edgeDomain
+        ? h2Session
+        : await import("../common/h2pool.js").then(({ h2Pool }) => h2Pool.get(sandboxDomain)).catch(() => null);
+      instance.h2Session = session;
+      instance.sandbox.h2Session = session;
+      instance.sandbox.h2Domain = sandboxDomain;
+    }
     // TODO remove this part once we have a better way to handle this
     if (safe) {
       try {
@@ -644,8 +1099,11 @@ export class SandboxInstance {
     // turns into a status change, but never past the wait the caller asked for.
     const entryDeadline = Date.now() + Math.min(ARCHIVE_ENTRY_MAX_WAIT_MS, maxWait);
     let started = false;
+    let attempt = 0;
     for (;;) {
-      await new Promise((resolve) => setTimeout(resolve, interval));
+      const remaining = Math.max(deadline - Date.now(), 0);
+      const delay = started ? backoffDelayMs(++attempt, interval, Math.max(interval, ARCHIVE_POLL_MAX_INTERVAL_MS)) : interval;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(delay, remaining)));
       const instance = await SandboxInstance.get(sandboxName);
       const status = instance.status;
       if (status === target) {
@@ -665,6 +1123,20 @@ export class SandboxInstance {
     }
   }
 
+  /**
+   * Get an existing sandbox by name, with its current status and configuration.
+   *
+   * @param sandboxName - Name of the sandbox.
+   * @returns The sandbox, ready for `fs`, `process` and the other subsystems.
+   * @throws When no sandbox has this name in the workspace (HTTP 404).
+   *
+   * @example
+   * ```typescript
+   * const sandbox = await SandboxInstance.get("my-sandbox");
+   * console.log(sandbox.status, sandbox.spec.runtime?.image);
+   * const files = await sandbox.fs.ls("/app");
+   * ```
+   */
   static async get(sandboxName: string) {
     const { data } = await getSandbox({
       path: {
@@ -676,6 +1148,14 @@ export class SandboxInstance {
     return SandboxInstance.attachH2Session(instance);
   }
 
+  /**
+   * Get the most recent sandbox that is not terminated and carries this
+   * external ID (set with `externalId` on creation or `updateMetadata()`).
+   *
+   * @param externalId - The caller-owned identifier.
+   * @returns The matching sandbox.
+   * @throws When no active sandbox has this external ID (HTTP 404).
+   */
   static async getByExternalId(externalId: string) {
     const { data } = await getSandboxByExternalId({
       path: { externalId },
@@ -727,6 +1207,13 @@ export class SandboxInstance {
     });
   }
 
+  /**
+   * Permanently delete a sandbox with its memory and filesystem. This cannot
+   * be undone; attached volumes are kept.
+   *
+   * @param sandboxName - Name of the sandbox to delete.
+   * @returns The deleted sandbox record.
+   */
   static async delete(sandboxName: string) {
     const { data } = await deleteSandbox({
       path: {
@@ -737,6 +1224,13 @@ export class SandboxInstance {
     return data;
   }
 
+  /**
+   * Permanently delete this sandbox. This cannot be undone; attached volumes
+   * are kept.
+   *
+   * @returns The deleted sandbox record.
+   * @see SandboxInstance.delete
+   */
   async delete() {
     // Don't close the H2 session — it's shared via h2Pool
     this.h2Session = null;
@@ -745,6 +1239,17 @@ export class SandboxInstance {
     return await SandboxInstance.delete(this.metadata.name!);
   }
 
+  /**
+   * Change the display name, labels or external ID of a sandbox. The name
+   * itself cannot change.
+   *
+   * Reads the sandbox, then writes it back with the change: two updates of
+   * the same sandbox at the same time can overwrite each other.
+   *
+   * @param sandboxName - Name of the sandbox.
+   * @param metadata - Fields to change. `labels` replaces the whole label map, so include the labels to keep.
+   * @returns The updated sandbox.
+   */
   static async updateMetadata(sandboxName: string, metadata: SandboxUpdateMetadata) {
     const sandbox = await SandboxInstance.get(sandboxName);
     const body = { ...sandbox.sandbox, metadata: { ...sandbox.metadata, ...metadata } } as SandboxModel
@@ -757,6 +1262,23 @@ export class SandboxInstance {
     return SandboxInstance.attachH2Session(instance);
   }
 
+  /**
+   * Set or remove the maximum age (`spec.runtime.ttl`) of a sandbox: it is
+   * deleted this long after it was created, whether it is active or not.
+   *
+   * Reads the sandbox, then writes it back with the change: two updates of
+   * the same sandbox at the same time can overwrite each other.
+   *
+   * @param sandboxName - Name of the sandbox.
+   * @param ttl - Duration with unit s, m, h, d or w (for example `"30m"`, `"24h"`, `"7d"`), minimum `"5m"`; a shorter value is rejected with HTTP 400. `null` or `""` removes the TTL.
+   * @returns The updated sandbox.
+   * @see https://docs.blaxel.ai/Sandboxes/Lifecycle-recipe for choosing between ttl, ttl-idle, ttl-max-age and date policies.
+   *
+   * @example
+   * ```typescript
+   * await SandboxInstance.updateTtl("my-sandbox", "24h");
+   * ```
+   */
   static async updateTtl(sandboxName: string, ttl: string | null) {
     const sandbox = await SandboxInstance.get(sandboxName);
     const body = { ...sandbox.sandbox, spec: { ...sandbox.spec, runtime: { ...sandbox.spec.runtime, ttl: ttl === '' ? null : ttl ?? null } } } as SandboxModel
@@ -769,6 +1291,82 @@ export class SandboxInstance {
     return SandboxInstance.attachH2Session(instance);
   }
 
+  /**
+   * Set, change or remove environment variables of a sandbox without recreating it.
+   *
+   * By default the given variables are merged into the current ones: a
+   * variable with the same name takes the new value, the others are kept. The
+   * record form changes only the value, so an existing variable keeps its
+   * `secret` flag, and a `null` value removes it. With
+   * `{ replace: true }`, the given variables replace the whole list.
+   *
+   * The sandbox is redeployed to apply the change: its status goes from
+   * `DEPLOYING` back to `DEPLOYED` a few seconds after this call returns, and
+   * processes started from then on read the new values. Files and running
+   * processes of the sandbox are not kept across this redeploy; keep data you
+   * need on a volume. Values are masked (`****`) in API responses, including
+   * the returned instance; variables you do not pass keep their real values.
+   *
+   * Reads the sandbox, then writes it back with the change: two updates of
+   * the same sandbox at the same time can overwrite each other.
+   *
+   * @param sandboxName - Name of the sandbox.
+   * @param envs - `{ NAME: "value" }` (`null` removes `NAME`), or a list of `{ name, value, secret? }`.
+   * @param options - `replace: true` replaces every variable instead of merging into them.
+   * @returns The updated sandbox.
+   *
+   * @example
+   * ```typescript
+   * // Set NODE_ENV, change PORT and remove DEBUG; other variables stay.
+   * await SandboxInstance.updateEnvs("my-sandbox", { NODE_ENV: "staging", PORT: "3000", DEBUG: null });
+   *
+   * // Keep a value secret.
+   * await SandboxInstance.updateEnvs("my-sandbox", [{ name: "API_KEY", value: key, secret: true }]);
+   * ```
+   */
+  static async updateEnvs(sandboxName: string, envs: SandboxEnvsUpdate, options: { replace?: boolean } = {}) {
+    const sandbox = await SandboxInstance.get(sandboxName);
+    const runtime = { ...sandbox.spec.runtime, envs: updatedEnvs(sandbox.spec.runtime?.envs, envs, options.replace) };
+    const body = { ...sandbox.sandbox, spec: { ...sandbox.spec, runtime } } as SandboxModel
+    const { data } = await updateSandbox({
+      path: { sandboxName },
+      body,
+      throwOnError: true,
+    });
+    const instance = new SandboxInstance(data);
+    return SandboxInstance.attachH2Session(instance);
+  }
+
+  /**
+   * Replace the lifecycle (automatic deletion rules) of a sandbox.
+   *
+   * Each expiration policy needs `action: "delete"` and a `type`: `ttl-idle`
+   * deletes the sandbox after that long without activity (minimum `"60s"`),
+   * `ttl-max-age` that long after creation (minimum `"5m"`), and `date` at an
+   * ISO 8601 time in the future. Shorter durations are rejected with HTTP
+   * 400. Each type may appear once; the first condition met triggers the
+   * deletion. `terminatedRetention` (default `"5m"`) keeps the record of a
+   * terminated sandbox, for its logs, that long. A lifecycle needs at least
+   * one policy or a `terminatedRetention`.
+   *
+   * Reads the sandbox, then writes it back with the change: two updates of
+   * the same sandbox at the same time can overwrite each other.
+   *
+   * @param sandboxName - Name of the sandbox.
+   * @param lifecycle - The new lifecycle, or `null` to remove it.
+   * @returns The updated sandbox.
+   * @see https://docs.blaxel.ai/Sandboxes/Lifecycle-recipe for choosing between ttl, ttl-idle, ttl-max-age and date policies.
+   *
+   * @example
+   * ```typescript
+   * await SandboxInstance.updateLifecycle("my-sandbox", {
+   *   expirationPolicies: [
+   *     { type: "ttl-idle", value: "30m", action: "delete" },
+   *     { type: "ttl-max-age", value: "7d", action: "delete" },
+   *   ],
+   * });
+   * ```
+   */
   static async updateLifecycle(sandboxName: string, lifecycle: SandboxLifecycle | null) {
     const sandbox = await SandboxInstance.get(sandboxName);
     const body = { ...sandbox.sandbox, spec: { ...sandbox.spec, lifecycle: lifecycle ?? null } } as SandboxModel
@@ -782,6 +1380,17 @@ export class SandboxInstance {
   }
 
 
+  /**
+   * Replace the network configuration of a sandbox (egress gateway, firewall
+   * rulesets, proxy and allowed or forbidden domains).
+   *
+   * Reads the sandbox, then writes it back with the change: two updates of
+   * the same sandbox at the same time can overwrite each other.
+   *
+   * @param sandboxName - Name of the sandbox.
+   * @param network - `{ network }`, the configuration that replaces the current one.
+   * @returns The updated sandbox.
+   */
   static async updateNetwork(sandboxName: string, network: SandboxUpdateNetwork) {
     const sandbox = await SandboxInstance.get(sandboxName);
     const body = { ...sandbox.sandbox, spec: { ...sandbox.spec, network: network.network } } as SandboxModel
@@ -802,9 +1411,68 @@ export class SandboxInstance {
    * creation still in flight is waited for server-side. A 409 therefore only
    * surfaces when the name really cannot be used, and is thrown as is.
    * `options` (e.g. `timeout`) are forwarded to `create`.
+   *
+   * A sandbox in standby counts as alive: it is returned and resumes with its
+   * memory, processes and files. The existing sandbox keeps its own
+   * configuration; the image, memory, region and envs of this request are
+   * not applied, and a warning is logged when they differ. Without a `name`,
+   * this always creates a new sandbox.
+   *
+   * @param sandbox - Shorthand configuration or full `Sandbox` model; set a `name` to make the call reuse a sandbox.
+   * @param options - Same as `create()` options, except `createIfNotExist`.
+   * @returns The existing or newly created sandbox.
+   * @see https://docs.blaxel.ai/Sandboxes/Lifecycle-recipe for choosing between ttl, ttl-idle, ttl-max-age and date policies.
+   *
+   * @example
+   * ```typescript
+   * // Safe to call on every run: the first call creates, later calls reuse.
+   * const sandbox = await SandboxInstance.createIfNotExists({
+   *   name: "agent-workspace",
+   *   region: "us-pdx-1",
+   *   lifecycle: { expirationPolicies: [{ type: "ttl-idle", value: "1h", action: "delete" }] },
+   * });
+   * ```
    */
   static async createIfNotExists(sandbox: SandboxModel | SandboxCreateConfiguration, options: Omit<SandboxCreateOptions, "createIfNotExist"> = {}) {
     return this.create(sandbox, { ...options, createIfNotExist: true });
+  }
+
+  // Send the creation, again after a transient authentication failure (up to
+  // CREATE_AUTH_RETRIES more times, with a short backoff or the server's Retry-After).
+  private static async sendCreate(
+    body: SandboxModel,
+    createIfNotExist: boolean,
+    headers: Record<string, string> | undefined,
+    timeout: number | undefined,
+  ) {
+    const deadline = timeout === undefined ? Infinity : Date.now() + timeout * 1000;
+    for (let attempts = 1; ; attempts++) {
+      const result = await createSandbox({
+        body,
+        query: createIfNotExist ? { createIfNotExist } : undefined,
+        headers,
+      });
+      if (
+        result.error === undefined ||
+        attempts > CREATE_AUTH_RETRIES ||
+        !isTransientCreateAuthFailure(result.response, result.error)
+      ) {
+        return { result, attempts };
+      }
+      const timeLeft = deadline - Date.now();
+      if (timeLeft <= 0) return { result, attempts };
+      // The server's Retry-After wins over the backoff.
+      const serverWait =
+        result.response?.status === 503 ? retryAfterSeconds(result.response.headers, result.error) : undefined;
+      const delayMs = Math.min(
+        serverWait === undefined
+          ? backoffDelayMs(attempts, CREATE_AUTH_RETRY_BASE_DELAY_MS, CREATE_AUTH_RETRY_MAX_DELAY_MS)
+          : Math.min(serverWait * 1000, CREATE_RETRY_AFTER_MAX_MS),
+        timeLeft,
+      );
+      logger.debug(`Sandbox creation hit a transient authentication failure (HTTP ${result.response?.status}), retrying`);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
   }
 
   // createIfNotExists hands back the sandbox already holding the name, whatever
@@ -823,7 +1491,12 @@ export class SandboxInstance {
   // Poll the record after a create was cut by the edge with a 504 while the
   // control plane is still deploying it. Resolves with the sandbox once it
   // reaches DEPLOYED; throws on FAILED or once the wait budget is spent.
-  private static async waitAfterCreateGatewayTimeout(name: string, createError: unknown): Promise<SandboxModel> {
+  private static async waitAfterCreateGatewayTimeout(
+    name: string,
+    response: Response,
+    error: unknown,
+    attempts: number,
+  ): Promise<SandboxModel> {
     logger.debug(`Sandbox ${name} creation timed out at the edge (504); polling the record while it finishes deploying`);
     const deadline = Date.now() + CREATE_GATEWAY_TIMEOUT_MAX_WAIT_MS;
     let attempt = 0;
@@ -839,17 +1512,50 @@ export class SandboxInstance {
       } catch (e) {
         // The record can lag behind the accepted create; keep waiting on 404.
         if (isSandboxNotFound(e)) continue;
-        throw e;
+        if (e instanceof Error) throw e;
+        throw createError(undefined, e, name, attempts);
       }
       if (current.status === "DEPLOYED") return current;
       if (current.status === "FAILED") {
-        throw new Error(`Sandbox ${name} failed to deploy after the create timed out at the edge (504).`);
+        throw new SandboxCreateError(
+          {
+            code: "DEPLOYMENT_FAILED",
+            status_code: 500,
+            sandbox_name: name,
+            message: `Sandbox ${name} failed to deploy after the create timed out at the edge (504).`,
+          },
+          undefined,
+          current,
+        );
       }
     }
-    throw createError;
+    throw createError(response, error, name, attempts);
   }
 
   /* eslint-disable */
+  /**
+   * Reach a sandbox through a session instead of an API key, for example
+   * from a browser that received the session from your backend.
+   *
+   * Requests go to the session URL with its token, so use the subsystems
+   * served by the sandbox itself (`fs`, `process`, `network`, `drives`,
+   * `codegen`, `system`). Calls that go through the Blaxel API, such as
+   * `previews`, `sessions`, `snapshots` or `delete()`, are not bound to the
+   * session and need an API key. The session stops working when its token
+   * expires.
+   *
+   * @param session - A session from `sandbox.sessions.create()` or `createIfExpired()`.
+   * @returns A sandbox instance bound to the session URL and token. No request is made.
+   *
+   * @example
+   * ```typescript
+   * // Backend, with an API key:
+   * const session = await sandbox.sessions.createIfExpired();
+   * // Frontend, with only the session:
+   * const remote = await SandboxInstance.fromSession(session);
+   * const out = await remote.process.exec({ command: "ls /app", waitForCompletion: true });
+   * ```
+   */
   static async fromSession(session: SessionWithToken) {
     // Create a minimal sandbox configuration for session-based access
     const sandboxName = session.name.includes("-") ? session.name.split("-")[0] : session.name;

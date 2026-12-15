@@ -7,6 +7,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import { AuthenticatedChatGoogleGenerativeAI } from "./model/google-genai.js";
 import { CohereClient } from "cohere-ai";
 import { createCohereFetcher } from "./model/cohere.js";
+import { ChatBlaxelOpenAI } from "./model/openai.js";
 import { ChatXAI } from "./model/xai.js";
 
 /**
@@ -18,10 +19,19 @@ const authenticatedFetch = () => {
     await authenticate();
     const dynamicHeaders = settings.headers;
 
-    // Merge headers: init headers take precedence over dynamic headers
+    // Merge headers: init headers take precedence over dynamic headers,
+    // EXCEPT the authorization header. The model clients are configured with a
+    // placeholder apiKey ("replaced") and send `authorization: Bearer replaced`.
+    // Now that the Blaxel credential also rides in the standard `authorization`
+    // header (it used to be `x-blaxel-authorization`), the placeholder must not
+    // overwrite it, so drop the client's authorization and apply the dynamic
+    // Blaxel headers last.
+    const incoming: Record<string, string> = { ...(init?.headers as Record<string, string> || {}) };
+    delete incoming["authorization"];
+    delete incoming["Authorization"];
     const headers: Record<string, string> = {
+      ...incoming,
       ...dynamicHeaders,
-      ...(init?.headers as Record<string, string> || {}),
     };
 
     // Ensure Content-Type is set for JSON requests if body exists and Content-Type is not already set
@@ -69,7 +79,7 @@ export const blModel = async (
       throw new Error(`Model ${model} is mk3 but has no gateway URL in metadata`);
     }
 
-    return new ChatOpenAI({
+    const fields = {
       apiKey: "replaced",
       model: model,
       configuration: {
@@ -78,7 +88,8 @@ export const blModel = async (
         fetch: authenticatedFetch(),
       },
       ...options,
-    });
+    };
+    return (modelData.spec.runtime?.type ?? "openai") === "openai" ? new ChatBlaxelOpenAI(fields) : new ChatOpenAI(fields);
   }
 
   const url = `${settings.runUrl}/${settings.workspace}/models/${model}`;

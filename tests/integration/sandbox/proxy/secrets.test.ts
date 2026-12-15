@@ -1,7 +1,7 @@
 import { SandboxInstance } from "@blaxel/core"
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { defaultImage, defaultLabels, defaultRegion, uniqueName } from '../helpers.js'
-import { createEchoServerSandbox, lowercaseKeys, parseJsonOutput, proxyCleanup, proxyHelperScript } from './helpers.js'
+import { createEchoServerSandbox, lowercaseKeys, parseFullJsonOutput, parseJsonOutput, proxyCleanup, proxyHelperScript } from './helpers.js'
 
 describe('secrets replacement validation', () => {
   const createdSandboxes: string[] = []
@@ -98,10 +98,16 @@ describe('secrets replacement validation', () => {
     expect(response.json.mixed).toBe("hello-BETA-world")
   }, 60_000)
 
-  it('does not resolve secrets from a different route in user-sent headers', async () => {
+  // A header placeholder whose secret is bound to another destination is not
+  // resolved: the proxy blocks the request (403 secret_unresolved) and never
+  // forwards it, so neither the value nor the literal template reaches upstream.
+  it('blocks a user-sent header holding a secret from a different route', async () => {
     const result = await secretSandbox.process.exec({ command: `node /tmp/proxy-test.js GET ${headersUrl} '{"X-Wrong-Route":"{{SECRET:other-key}}"}'`, waitForCompletion: true })
     expect(result.exitCode).toBe(0)
-    const headers = lowercaseKeys(parseJsonOutput(result.logs).headers)
-    expect(headers["x-wrong-route"]).toBe("{{SECRET:other-key}}")
+    const response = parseFullJsonOutput<{ headers?: unknown; error?: { reason?: string; secret?: string } }>(result.logs)
+    expect(response.headers).toBeUndefined()
+    expect(response.error?.reason).toBe("secret_unresolved")
+    expect(response.error?.secret).toBe("other-key")
+    expect(result.logs || "").not.toContain("other-value-999")
   }, 60_000)
 })

@@ -43,12 +43,19 @@ code unions), `BlaxelErrorCodeValue` (also unknown string codes and numeric HTTP
 codes), and body types: `BlaxelApiErrorBody`, `BlaxelActionErrorBody`,
 `BlaxelPlatformErrorBody`, `BlaxelSandboxApiErrorBody`.
 
-Errors are **not wrapped or changed**. The SDK still throws raw control-plane
-bodies, existing sandbox error classes, plain `Error`, or text/HTML bodies.
-`isBlaxelError` is true only for the shapes the SDK throws for API errors
-(`BlaxelErrorLike`): `ResponseError` (including `SandboxGatewayError`),
-`SandboxCreationTimeoutError`, and raw control-plane error bodies that carry a
-code and status. It is false for plain `Error`s (a network error with a code such
+`SandboxInstance.create` throws a `SandboxCreateError` (an `Error`) when the
+API refuses the creation. It keeps every field of the API's error body and adds
+`code` (the registered code, such as `QUOTA_EXCEEDED`), `status` (the HTTP
+status), `requestId`, `retryable`, `retry_after` (seconds to wait, set only when
+`retryable` is true) and, when the API sends them, `action` and `docs_url`. Its
+`message` names the status and code and agrees with `retryable`, and `err.body`
+holds the raw body, including any field named like an `Error` member (`name`,
+`stack`, `body`, `response`), which is not copied onto the error. Other calls throw what they did before: raw
+control-plane bodies, existing sandbox error classes, plain `Error`, or
+text/HTML bodies. `isBlaxelError` is true only for the shapes the SDK throws for
+API errors (`BlaxelErrorLike`): `ResponseError` (including
+`SandboxGatewayError`), `SandboxCreateError`, `SandboxCreationTimeoutError`,
+and raw control-plane error bodies that carry a code and status. It is false for plain `Error`s (a network error with a code such
 as `ECONNRESET` included), strings, raw HTML/text bodies and empty bodies. Like
 `is_blaxel_error` in the Python SDK, it is false for plain exceptions and
 strings. Unlike Python, a control-plane error with a non-JSON body (an HTML 502,
@@ -73,11 +80,34 @@ try {
 }
 ```
 
-Unknown codes need a fallback. Missing fields return `undefined`; in particular,
-raw control-plane bodies and creation-timeout errors do not retain response
+Unknown codes need a fallback. `getBlaxelErrorCode` reads the registered
+`error_code` before `code`, which most `/v0` bodies keep as the HTTP status.
+Missing fields return `undefined`; in particular, raw control-plane bodies
+without a `request_id` and creation-timeout errors do not retain response
 headers/request IDs, and `getBlaxelErrorStatus` is `undefined` for transport
 errors such as an HTTP/2 stream reset. All accessors accept `unknown` safely,
 including values the guard rejects. `POLICY_VIOLATION` is reserved, not emitted today.
+
+Some features are enabled per workspace, such as snapshots and forks. Calling
+one the workspace doesn't have fails with HTTP 403 and code
+`FEATURE_NOT_ENABLED`, which is not a role or credential problem.
+`isFeatureNotEnabledError(err, "fork")` recognizes it and
+`getBlaxelErrorFeature(err)` returns the feature's key. To check first, read the
+workspace's features: the response lists only the enabled ones, by the same key.
+
+```typescript
+import { getWorkspaceFeatures, isFeatureNotEnabledError } from "@blaxel/core";
+
+const { data } = await getWorkspaceFeatures({ throwOnError: true });
+if (data.features?.fork) {
+  try {
+    await sandbox.snapshots.create();
+  } catch (err) {
+    if (!isFeatureNotEnabledError(err, "fork")) throw err;
+    // the feature was turned off since the check: continue without snapshots
+  }
+}
+```
 
 ## Usage
 
@@ -196,6 +226,20 @@ The shorthand name is constant per port within each sandbox. You can supply `nam
 and `public`; custom prefixes and other advanced settings still use the full model
 above. Existing previews are returned **as-is**, even if their port or public
 setting differs: the private default only applies on creation.
+
+To change an existing preview, call `update()` with a full preview. The `spec` you
+pass replaces the stored one, so start from the current spec:
+
+```typescript
+const current = await sandbox.previews.get("custom-app-preview");
+await sandbox.previews.update({
+  metadata: { name: "custom-app-preview" },
+  spec: {
+    ...current.spec,
+    responseHeaders: { ...current.spec.responseHeaders, "Access-Control-Allow-Origin": "https://app.example.com" }
+  }
+});
+```
 
 `createIfExpired(expiresAt?, minValidity?)` defaults to a new 24-hour expiry and
 one hour of minimum remaining validity (milliseconds). It reuses the latest valid,
@@ -316,6 +360,52 @@ const handle = sandbox.fs.watch("/app", (event) => {
 // Close watcher
 handle.close();
 ```
+
+`readTree` reads every file under a directory, with its content, in one request and returns the
+sandbox API's `Directory`:
+
+```typescript
+const tree = await sandbox.fs.readTree("/app/schemas", {
+  patterns: ["*.json"],
+  excludeDirs: ["node_modules"],
+  maxFiles: 20,
+});
+for (const file of tree.files) {
+  console.log(file.path, file.content); // "/app/schemas/nested/About.json" "{...}"
+}
+```
+
+`files` lists every matching file below the path, with full paths, and `subdirectories` every
+directory. `patterns` are globs on file names, `excludeDirs` skips directories by name and
+`excludeHidden` skips dot-entries; nothing is excluded by default. If more than `maxFiles` (default
+10000) files match or they hold more than `maxBytes` (default 32 MiB), the request fails with a 422
+and nothing partial is returned. Only regular files (and symlinks to them) carry `content`, as UTF-8
+text. It needs a sandbox image whose API supports recursive tree reads and throws on older ones.
+
+Copying with `cp` still overwrites by default. Opt in to protecting the resolved
+final target (including dangling symlinks):
+
+```typescript
+import { SandboxFileExistsError } from "@blaxel/core";
+try {
+  await sandbox.fs.cp("/tmp/source.txt", "/tmp/target.txt", { noOverwrite: true });
+} catch (error) {
+  if (!(error instanceof SandboxFileExistsError)) throw error;
+  // Existing effective target was left unchanged.
+}
+```
+
+With `noOverwrite`, the sandbox API copies in one request (`POST /filesystem-copy`) and
+creates every entry exclusively, so there is no check-then-write race. Like `cp -r`, an
+existing destination directory (or symlink to one) is a container: the protected target is
+its child named after the source. An existing target, including an empty directory or a
+dangling symlink, is a conflict and is left unchanged; directories are never merged.
+
+The copy is not a transaction: if it fails part-way, entries it already created remain, and
+a retry conflicts with them. Source symlinks are copied as symlinks; special files are refused.
+`maxWait` bounds the request (`-1` waits indefinitely); past it `cp` throws while the sandbox
+may still be copying. It needs a sandbox image whose API has the copy endpoint and throws on
+older ones, never falling back to an overwriting copy.
 
 #### Drives
 
