@@ -3,12 +3,11 @@ import { blModel, blTools } from "@blaxel/vercel"
 import { SandboxInstance } from "@blaxel/core"
 import { generateText, streamText } from "ai"
 import { uniqueName, defaultImage, defaultLabels } from '../sandbox/helpers.js'
+import { integrationModel } from "./config.js"
 
 const prompt = `You are a helpful assistant that can execute commands in a sandbox environment.`
 
-const testModels = [
-  "sandbox-openai",
-]
+const testModels = [integrationModel]
 
 describe('Vercel AI Integration', () => {
   const sandboxName = uniqueName("vercel-model-test")
@@ -46,7 +45,7 @@ describe('Vercel AI Integration', () => {
 
   describe('streaming', () => {
     it('can stream text', async () => {
-      const model = await blModel("sandbox-openai")
+      const model = await blModel(integrationModel)
       const stream = streamText({
         model,
         prompt: "Say hello in one word",
@@ -63,7 +62,7 @@ describe('Vercel AI Integration', () => {
 
   describe('with tools', () => {
     it('can use sandbox tools', async () => {
-      const model = await blModel("sandbox-openai")
+      const model = await blModel(integrationModel)
       const tools = await blTools([`sandbox/${sandboxName}`])
 
       expect(tools).toBeDefined()
