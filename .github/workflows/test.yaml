@@ -26,25 +26,21 @@ jobs:
           - vercel-nextjs
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.4.0
         with:
           node-version: '22'
 
       - name: Setup Deno
         if: matrix.runtime == 'deno'
-        uses: denoland/setup-deno@v2
+        uses: denoland/setup-deno@v2.0.5
         with:
           deno-version: v2.x
-
-      - name: Install Playwright browsers
-        if: matrix.runtime == 'browser'
-        run: npx playwright install chromium
 
       - name: Install and build SDK packages
         run: |
@@ -59,6 +55,12 @@ jobs:
           mv package.json.tmp package.json
           # Re-run bun install to resolve workspace dependencies for the runtime-environment
           bun install
+
+      # After the install, so the browser matches the pinned playwright instead of whatever npx pulls from npm.
+      - name: Install Playwright browsers
+        if: matrix.runtime == 'browser'
+        working-directory: tests/runtime-environments/browser
+        run: npx playwright install chromium
 
       - name: Verify Next.js advisory floors
         if: matrix.runtime == 'vercel-nextjs'
@@ -91,13 +93,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.4.0
         with:
           node-version: '22'
 
@@ -120,19 +122,24 @@ jobs:
         working-directory: '@blaxel/core'
         run: npx vitest run --config vitest.config.ts src/sandbox/process
 
+      # Device-mode refresh token rotation against a loopback token server and a temp HOME.
+      - name: Run refresh token rotation tests
+        working-directory: '@blaxel/core'
+        run: npx vitest run --config vitest.config.ts src/authentication/refreshRotation.test.ts
+
   eve-sandbox-contract-tests:
     name: eve sandbox contract tests
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.4.0
         with:
           node-version: '24'
 
@@ -186,24 +193,24 @@ jobs:
             version: "v2.x"
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
 
       # Bun is always needed to install + build the SDK. On Bun rows it is
       # pinned to the version under test (which also RUNS the test); on Deno
       # rows we just need any Bun to build, so use latest.
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: ${{ matrix.runtime == 'bun' && matrix.version || 'latest' }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.4.0
         with:
           node-version: '22'
 
       - name: Setup Deno
         if: matrix.runtime == 'deno'
-        uses: denoland/setup-deno@v2
+        uses: denoland/setup-deno@v2.0.5
         with:
           deno-version: ${{ matrix.version }}
 
@@ -245,13 +252,13 @@ jobs:
           - "^4.0.0"
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.4.0
         with:
           node-version: '22'
 
@@ -279,15 +286,16 @@ jobs:
       BL_REGION: ${{ vars.BL_REGION || 'us-pdx-1' }}
       BL_API_KEY: ${{ secrets.BL_API_KEY }}
       BL_WORKSPACE: ${{ secrets.BL_WORKSPACE }}
+      BL_TEST_MODEL: ${{ vars.BL_TEST_MODEL || 'gpt-5-5' }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@v2.2.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v4.4.0
         with:
           node-version: '24'
 

@@ -56,6 +56,9 @@ export type ArchiveManifest = {
 
 export type ContentSearchMatch = {
     column: number;
+    /**
+     * The matching line with up to contextLines lines before and after it, newline-separated; omitted when contextLines is 0
+     */
     context?: string;
     line: number;
     path: string;
@@ -68,10 +71,28 @@ export type ContentSearchResponse = {
     total: number;
 };
 
+export type CopyRequest = {
+    destination: string;
+    noOverwrite?: boolean;
+    source: string;
+};
+
+export type CopyResponse = {
+    destination: string;
+    message: string;
+    source: string;
+};
+
 export type Directory = {
     files: Array<File>;
     name: string;
     path: string;
+    /**
+     * Recursive is true when files and subdirectories hold every level below
+     * path (tree read with recursive=true). Older APIs ignore that parameter
+     * and omit this field, so clients can tell a one-level listing apart.
+     */
+    recursive?: boolean;
     /**
      * @name Subdirectories
      */
@@ -142,6 +163,7 @@ export type DriveUnmountResponse = {
 };
 
 export type ErrorResponse = {
+    code?: string;
     error: string;
 };
 
@@ -247,6 +269,10 @@ export type ExportResult = {
 };
 
 export type File = {
+    /**
+     * Content is set only by a tree read with content=true, for regular files.
+     */
+    content?: string;
     group: string;
     lastModified: string;
     name: string;
@@ -302,11 +328,17 @@ export type FuzzySearchResponse = {
 
 export type HealthResponse = {
     arch: string;
+    /**
+     * Build time in RFC 3339 (UTC), or "unknown" for builds without it
+     */
     buildTime: string;
     gitCommit: string;
     goVersion: string;
     lastUpgrade: UpgradeStatus;
     os: string;
+    /**
+     * API start time in RFC 3339
+     */
     startedAt: string;
     status: string;
     upgradeCount: number;
@@ -378,6 +410,9 @@ export type PortMonitorRequest = {
 };
 
 export type ProcessLogs = {
+    /**
+     * Concatenation of the returned stdout followed by the returned stderr. Output from the two streams is not interleaved.
+     */
     logs: string;
     stderr: string;
     stdout: string;
@@ -408,11 +443,25 @@ export type ProcessRequest = {
     timeout?: number;
     waitForCompletion?: boolean;
     waitForPorts?: Array<number>;
+    /**
+     * Working directory of the command. Created with its missing parents when it does not exist, like `docker run -w`, as the user the command runs as. A path that exists but is not a directory, or that this user may not create, fails with 422.
+     */
     workingDir?: string;
+    /**
+     * Key the webhook is signed with (HMAC-SHA256, X-Blaxel-Signature header). At least 32 characters; required with callbackUrl. Never returned by the API.
+     */
+    callbackSecret?: string;
+    /**
+     * URL that receives a signed process.exited webhook when the process ends for good (not on auto-restart). Requires callbackSecret.
+     */
+    callbackUrl?: string;
 };
 
 export type ProcessResponse = {
     command: string;
+    /**
+     * Completion time, same format as startedAt. Empty string while the process runs
+     */
     completedAt: string;
     exitCode: number;
     /**
@@ -425,6 +474,9 @@ export type ProcessResponse = {
     pid: string;
     restartCount?: number;
     restartOnFailure?: boolean;
+    /**
+     * Start time as an HTTP date (RFC 1123, e.g. Wed, 01 Jan 2023 12:00:00 GMT)
+     */
     startedAt: string;
     status: 'failed' | 'killed' | 'stopped' | 'running' | 'completed';
     stderr: string;
@@ -530,11 +582,11 @@ export type TunnelConfigRequest = {
 
 export type UpgradeRequest = {
     /**
-     * Base URL for releases (useful for forks)
+     * Deprecated: custom binary sources are not accepted
      */
     baseUrl?: string;
     /**
-     * Version to upgrade to: "latest" (default), "develop", "main", or specific tag like "v1.0.0"
+     * Version to upgrade to: "latest" (default), "develop", "main", or a release tag like "v1.0.0"
      */
     version?: string;
 };
@@ -619,6 +671,37 @@ export type HandlerReloadResponse = {
 
 export type ProcessUpgradeState = 'idle' | 'running' | 'completed' | 'failed';
 
+/**
+ * Body of the process.exited webhook, POSTed to the callbackUrl of POST /process when the process ends for good (not on auto-restart). Headers: X-Blaxel-Signature is sha256=<hex HMAC-SHA256 of the raw body, keyed with callbackSecret>, X-Blaxel-Timestamp is the send time in Unix seconds. Verify the signature on the raw body before parsing it.
+ */
+export type ProcessExitedEvent = {
+    type: 'process.exited';
+    /**
+     * Name of the sandbox the process ran in, when known
+     */
+    sandbox?: string;
+    pid: string;
+    name: string;
+    command: string;
+    exitCode: number;
+    /**
+     * Final status of the process
+     */
+    status: 'completed' | 'failed' | 'killed' | 'stopped';
+    /**
+     * Start time (RFC 3339)
+     */
+    startedAt: string;
+    /**
+     * End time (RFC 3339)
+     */
+    completedAt: string | null;
+    /**
+     * Send time in Unix seconds, same value as the X-Blaxel-Timestamp header
+     */
+    timestamp: number;
+};
+
 export type PostArchiveExportData = {
     /**
      * Export options
@@ -635,7 +718,7 @@ export type PostArchiveExportErrors = {
      */
     400: ErrorResponse;
     /**
-     * An export is already in progress
+     * An export is already in progress, or the sandbox is frozen for a restore
      */
     409: ErrorResponse;
     /**
@@ -784,7 +867,7 @@ export type GetCodegenRerankingByPathErrors = {
      */
     422: ErrorResponse;
     /**
-     * Service unavailable - Relace not configured
+     * Service unavailable - code reranking is no longer offered by any provider
      */
     503: ErrorResponse;
 };
@@ -852,6 +935,10 @@ export type PostDrivesMountErrors = {
      * Internal Server Error
      */
     500: ErrorResponse;
+    /**
+     * Insufficient Storage
+     */
+    507: ErrorResponse;
 };
 
 export type PostDrivesMountError = PostDrivesMountErrors[keyof PostDrivesMountErrors];
@@ -882,6 +969,10 @@ export type DeleteDrivesMountByMountPathErrors = {
      * Bad Request
      */
     400: ErrorResponse;
+    /**
+     * Not Found
+     */
+    404: ErrorResponse;
     /**
      * Internal Server Error
      */
@@ -957,6 +1048,10 @@ export type GetFilesystemContentSearchByPathData = {
          * Comma-separated directory names to skip (default: node_modules,vendor,.git,dist,build,target,__pycache__,.venv,.next,coverage)
          */
         excludeDirs?: string;
+        /**
+         * Lines to include before and after each match in its context field (default: 0, max: 20; invalid values count as 0)
+         */
+        contextLines?: number;
     };
     url: '/filesystem-content-search/{path}';
 };
@@ -986,6 +1081,42 @@ export type GetFilesystemContentSearchByPathResponses = {
 };
 
 export type GetFilesystemContentSearchByPathResponse = GetFilesystemContentSearchByPathResponses[keyof GetFilesystemContentSearchByPathResponses];
+
+export type PostFilesystemCopyData = {
+    /**
+     * Source, destination, and optional noOverwrite flag
+     */
+    body: CopyRequest;
+    path?: never;
+    query?: never;
+    url: '/filesystem-copy';
+};
+
+export type PostFilesystemCopyErrors = {
+    /**
+     * Bad request
+     */
+    400: ErrorResponse;
+    /**
+     * Destination exists (FILE_ALREADY_EXISTS)
+     */
+    409: ErrorResponse;
+    /**
+     * Copy failed
+     */
+    422: ErrorResponse;
+};
+
+export type PostFilesystemCopyError = PostFilesystemCopyErrors[keyof PostFilesystemCopyErrors];
+
+export type PostFilesystemCopyResponses = {
+    /**
+     * Files copied
+     */
+    200: CopyResponse;
+};
+
+export type PostFilesystemCopyResponse = PostFilesystemCopyResponses[keyof PostFilesystemCopyResponses];
 
 export type GetFilesystemFindByPathData = {
     body?: never;
@@ -1283,11 +1414,15 @@ export type GetFilesystemSearchByPathData = {
     };
     query?: {
         /**
+         * Fuzzy pattern matched against each relative path (e.g., mngo for src/main.go). When omitted, the search path itself is used as the pattern.
+         */
+        query?: string;
+        /**
          * Maximum number of results to return (default: 20)
          */
         maxResults?: number;
         /**
-         * Comma-separated file patterns to include (e.g., *.go,*.js)
+         * Accepted for compatibility but currently ignored; use filesystem-find for glob filtering
          */
         patterns?: string;
         /**
@@ -1375,7 +1510,7 @@ export type GetFilesystemByPathData = {
     body?: never;
     path: {
         /**
-         * File or directory path
+         * File or directory path. Relative paths are resolved against the filesystem working directory. For example, with a working directory of /app, GET /filesystem/workspace resolves to /app/workspace. To access the absolute path /workspace over HTTP, encode its leading slash as %2F: GET /filesystem/%2Fworkspace. The double-slash form GET /filesystem//workspace also addresses /workspace.
          */
         path: string;
     };
@@ -1413,6 +1548,25 @@ export type GetFilesystemByPathResponses = {
 };
 
 export type GetFilesystemByPathResponse = GetFilesystemByPathResponses[keyof GetFilesystemByPathResponses];
+
+export type HeadFilesystemByPathData = {
+    body?: never;
+    path: {
+        /**
+         * File or directory path
+         */
+        path: string;
+    };
+    query?: never;
+    url: '/filesystem/{path}';
+};
+
+export type HeadFilesystemByPathResponses = {
+    /**
+     * Path metadata (X-File-Type is set only when stat succeeds)
+     */
+    200: unknown;
+};
 
 export type PutFilesystemByPathData = {
     /**
@@ -1506,7 +1660,36 @@ export type GetFilesystemTreeByPathData = {
          */
         path: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * List every file and directory below the path, not only its direct children (default: false)
+         */
+        recursive?: boolean;
+        /**
+         * Include the content of each regular file, as UTF-8 text (default: false)
+         */
+        content?: boolean;
+        /**
+         * Comma-separated glob patterns matched against file names (e.g., *.json,*.md). Directories are not filtered.
+         */
+        patterns?: string;
+        /**
+         * Comma-separated directory names to skip with everything below them (default: none)
+         */
+        excludeDirs?: string;
+        /**
+         * Skip files and directories whose name starts with a dot (default: false)
+         */
+        excludeHidden?: boolean;
+        /**
+         * Fail with 422 when more files match (default: 10000 with recursive or content, otherwise unlimited; at most 100000)
+         */
+        maxFiles?: number;
+        /**
+         * With content=true, fail with 422 when the matching files hold more bytes (default: 33554432, 32 MiB; at most 268435456, 256 MiB)
+         */
+        maxBytes?: number;
+    };
     url: '/filesystem/tree/{path}';
 };
 
@@ -1516,7 +1699,7 @@ export type GetFilesystemTreeByPathErrors = {
      */
     400: ErrorResponse;
     /**
-     * Unprocessable entity
+     * Unprocessable entity, including a maxFiles or maxBytes limit
      */
     422: ErrorResponse;
     /**
@@ -1531,7 +1714,7 @@ export type GetFilesystemTreeByPathResponses = {
     /**
      * Directory tree
      */
-    200: Directory | FileWithContent | (Blob | File);
+    200: Directory;
 };
 
 export type GetFilesystemTreeByPathResponse = GetFilesystemTreeByPathResponses[keyof GetFilesystemTreeByPathResponses];
@@ -1572,7 +1755,7 @@ export type PutFilesystemTreeByPathResponses = {
     /**
      * Updated directory tree
      */
-    200: Directory | FileWithContent | (Blob | File);
+    200: Directory;
 };
 
 export type PutFilesystemTreeByPathResponse = PutFilesystemTreeByPathResponses[keyof PutFilesystemTreeByPathResponses];
@@ -1864,7 +2047,7 @@ export type DeleteProcessByIdentifierError = DeleteProcessByIdentifierErrors[key
 
 export type DeleteProcessByIdentifierResponses = {
     /**
-     * Process stopped
+     * Process stop requested
      */
     200: SuccessResponse;
 };
@@ -1932,7 +2115,7 @@ export type DeleteProcessByIdentifierKillError = DeleteProcessByIdentifierKillEr
 
 export type DeleteProcessByIdentifierKillResponses = {
     /**
-     * Process killed
+     * Process kill requested
      */
     200: SuccessResponse;
 };
@@ -1979,6 +2162,12 @@ export type GetProcessByIdentifierLogsResponse = GetProcessByIdentifierLogsRespo
 
 export type GetProcessByIdentifierLogsStreamData = {
     body?: never;
+    headers?: {
+        /**
+         * Explicit application/x-ndjson opts into structured records; absent or wildcard Accept retains text/plain. Supported explicit media types honor q weights, preferring NDJSON on a tie.
+         */
+        Accept?: string;
+    };
     path: {
         /**
          * Process identifier (PID or name)
@@ -1991,13 +2180,17 @@ export type GetProcessByIdentifierLogsStreamData = {
 
 export type GetProcessByIdentifierLogsStreamErrors = {
     /**
+     * Invalid process identifier
+     */
+    400: ErrorResponse;
+    /**
      * Process not found
      */
     404: ErrorResponse;
     /**
-     * Unprocessable entity
+     * Structured history unavailable for this older process
      */
-    422: ErrorResponse;
+    409: ErrorResponse;
     /**
      * Internal server error
      */
@@ -2008,7 +2201,7 @@ export type GetProcessByIdentifierLogsStreamError = GetProcessByIdentifierLogsSt
 
 export type GetProcessByIdentifierLogsStreamResponses = {
     /**
-     * Stream of process logs, one line per log (prefixed with stdout:/stderr:)
+     * Process output as prefixed text or NDJSON records
      */
     200: string;
 };
@@ -2098,6 +2291,99 @@ export type PostProcessByIdentifierStdinResponses = {
 
 export type PostProcessByIdentifierStdinResponse = PostProcessByIdentifierStdinResponses[keyof PostProcessByIdentifierStdinResponses];
 
+export type GetProcessByIdentifierWaitData = {
+    body?: never;
+    path: {
+        /**
+         * Process identifier (PID or name)
+         */
+        identifier: string;
+    };
+    query?: {
+        /**
+         * Seconds to wait (default and max 119; larger values are capped)
+         */
+        timeout?: number;
+    };
+    url: '/process/{identifier}/wait';
+};
+
+export type GetProcessByIdentifierWaitErrors = {
+    /**
+     * Invalid timeout
+     */
+    400: ErrorResponse;
+    /**
+     * Process not found
+     */
+    404: ErrorResponse;
+};
+
+export type GetProcessByIdentifierWaitError = GetProcessByIdentifierWaitErrors[keyof GetProcessByIdentifierWaitErrors];
+
+export type GetProcessByIdentifierWaitResponses = {
+    /**
+     * Process information
+     */
+    200: ProcessResponse;
+};
+
+export type GetProcessByIdentifierWaitResponse = GetProcessByIdentifierWaitResponses[keyof GetProcessByIdentifierWaitResponses];
+
+export type PostResumeData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/resume';
+};
+
+export type PostResumeResponses = {
+    /**
+     * Sandbox is running
+     */
+    200: SuccessResponse;
+};
+
+export type PostResumeResponse = PostResumeResponses[keyof PostResumeResponses];
+
+export type PostStandbyData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Put the sandbox in standby even while keepAlive processes hold it awake: their holds are released for the standby and taken back once it resumes
+         */
+        force?: boolean;
+    };
+    url: '/standby';
+};
+
+export type PostStandbyErrors = {
+    /**
+     * The sandbox is held awake
+     */
+    409: ErrorResponse;
+    /**
+     * Standby is not supported in this environment
+     */
+    501: ErrorResponse;
+    /**
+     * The keep-awake state could not be read
+     */
+    503: ErrorResponse;
+};
+
+export type PostStandbyError = PostStandbyErrors[keyof PostStandbyErrors];
+
+export type PostStandbyResponses = {
+    /**
+     * Standby requested
+     */
+    202: SuccessResponse;
+};
+
+export type PostStandbyResponse = PostStandbyResponses[keyof PostStandbyResponses];
+
 export type PostUpgradeData = {
     /**
      * Upgrade options
@@ -2109,6 +2395,10 @@ export type PostUpgradeData = {
 };
 
 export type PostUpgradeErrors = {
+    /**
+     * Invalid version or baseUrl
+     */
+    400: ErrorResponse;
     /**
      * Internal server error
      */
@@ -2130,13 +2420,13 @@ export type GetWatchFilesystemByPathData = {
     body?: never;
     path: {
         /**
-         * Directory path to watch
+         * Directory path to watch (append ** to watch subdirectories)
          */
         path: string;
     };
     query?: {
         /**
-         * Ignore patterns (comma-separated)
+         * Comma-separated substrings; events whose full path contains one are skipped, and matching directories are not watched at all
          */
         ignore?: string;
     };
@@ -2158,7 +2448,7 @@ export type GetWatchFilesystemByPathError = GetWatchFilesystemByPathErrors[keyof
 
 export type GetWatchFilesystemByPathResponses = {
     /**
-     * Stream of modified file paths, one per line
+     * JSON lines stream of change events
      */
     200: string;
 };

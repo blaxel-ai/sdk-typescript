@@ -3,6 +3,7 @@ import { ApiKey } from "../authentication/apikey.js";
 import { ClientCredentials } from "../authentication/clientcredentials.js";
 import { Credentials, MissingCredentials } from "../authentication/credentials.js";
 import { authentication } from "../authentication/index.js";
+import { detectCodingAgent } from "../common/coding-agent.js";
 import { env } from "../common/env.js";
 import { CredentialsError } from "../common/errors.js";
 import { isBrokenBunH2Runtime } from "../common/h2-runtime.js";
@@ -38,6 +39,15 @@ export type Config = {
   proxy?: string;
   apikey?: string;
   workspace?: string;
+  /**
+   * Product token identifying the integration built on this SDK, appended to
+   * the `User-Agent` so Blaxel can attribute traffic to it. Format
+   * `<name>/<semver>` with a lowercase name, e.g.
+   * `"deepseek-harness-blaxel-sandbox/0.1.2"`. Also settable through
+   * `BL_INTEGRATION` or `settings.integration`. An invalid value is ignored
+   * with a warning.
+   */
+  integration?: string;
   /**
    * Disables the SDK-managed HTTP/2 transport. Defaults to `false` (H2 on);
    * set this to `true` (or `BL_DISABLE_H2=1`) to opt out of H2. Note that H2 is
@@ -119,7 +129,7 @@ export type Config = {
 const BUILD_VERSION = "__BUILD_VERSION__";
 const BUILD_COMMIT = "__BUILD_COMMIT__";
 const BUILD_SENTRY_DSN = "__BUILD_SENTRY_DSN__";
-const BLAXEL_API_VERSION = "2026-04-28";
+const BLAXEL_API_VERSION = "2026-09-22";
 
 // Bun < 1.3.11 never sends connection-level WINDOW_UPDATE: the pooled h2
 // session freezes after exactly 65535 cumulative body bytes and every request
@@ -166,6 +176,19 @@ function getConfigTracking(): boolean | null {
   return null;
 }
 
+/**
+ * Whether `DO_NOT_TRACK` (`1` or `true`) opts out of the coding agent token.
+ * The process environment is checked on its own as well, so a project `.env`
+ * or `blaxel.toml` can't undo an opt-out set for the process. The saved
+ * `tracking` setting is not read: it is an opt-in for error reports, and
+ * `bl login` saves it as false until the user turns it on.
+ */
+function trackingOptedOut(): boolean {
+  const optsOut = (value: string | undefined) => value === "true" || value === "1";
+  const processValue = typeof process !== "undefined" ? process.env?.DO_NOT_TRACK : undefined;
+  return optsOut(processValue) || optsOut(env.DO_NOT_TRACK);
+}
+
 // Function to get OS and architecture
 function getOsArch(): string {
   try {
@@ -201,8 +224,15 @@ function getOsArch(): string {
   return "browser/unknown";
 }
 
+/**
+ * An integration built on this SDK identifies itself with one User-Agent
+ * product token: `<name>/<semver>`, lowercase name.
+ */
+const INTEGRATION_TOKEN_PATTERN = /^[a-z0-9][a-z0-9._-]*\/\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
 class Settings {
   private _credentials: Credentials | null;
+  private _warnedIntegration: string | null = null;
   config: Config;
 
   constructor() {
@@ -311,14 +341,59 @@ class Settings {
     return env.BL_API_VERSION || BLAXEL_API_VERSION;
   }
 
+  /**
+   * Product token identifying the integration built on this SDK, or `""`.
+   * Resolved from `config.integration`, then `BL_INTEGRATION`. See `Config.integration`.
+   */
+  get integration(): string {
+    const value = this.config.integration ?? env.BL_INTEGRATION ?? "";
+    if (!value) {
+      return "";
+    }
+    if (!INTEGRATION_TOKEN_PATTERN.test(value)) {
+      // Resolved on every request, so warn once per invalid value rather than per request.
+      if (this._warnedIntegration !== value) {
+        this._warnedIntegration = value;
+        logger.warn(
+          `Ignoring invalid Blaxel integration token ${JSON.stringify(value)}: expected <name>/<semver> with a lowercase name`
+        );
+      }
+      return "";
+    }
+    return value;
+  }
+
+  set integration(value: string | undefined) {
+    this.config.integration = value;
+  }
+
+  /**
+   * Id of the coding agent (Claude Code, Codex, Cursor, ...) whose environment
+   * runs the SDK, `"other"` for an agent without a known name, or `""` for none
+   * or when telemetry is opted out. Sent as an `agent/<id>` User-Agent token.
+   */
+  get codingAgent(): string {
+    const agent = detectCodingAgent((name) => env[name]);
+    return agent && !trackingOptedOut() ? agent : "";
+  }
+
   get headers(): Record<string, string> {
     this.assertCredentials();
     const osArch = getOsArch();
+    let userAgent = `blaxel/sdk/typescript/${this.version} (${osArch}) blaxel/${this.commit}`;
+    const integration = this.integration;
+    if (integration) {
+      userAgent += ` ${integration}`;
+    }
+    const codingAgent = this.codingAgent;
+    if (codingAgent) {
+      userAgent += ` agent/${codingAgent}`;
+    }
     return {
-      "x-blaxel-authorization": this.authorization,
+      "authorization": this.authorization,
       "x-blaxel-workspace": this.workspace || "",
       "Blaxel-Version": this.apiVersion,
-      "User-Agent": `blaxel/sdk/typescript/${this.version} (${osArch}) blaxel/${this.commit}`,
+      "User-Agent": userAgent,
     };
   }
 
@@ -536,6 +611,23 @@ class Settings {
   async authenticate() {
     this.assertCredentials();
     await this.credentials.authenticate();
+  }
+
+  /**
+   * Mark the cached token for renewal after a server rejected it (HTTP 401),
+   * so the next authenticate() fetches a fresh one instead of trusting the
+   * local clock. Pass the token the rejected request carried.
+   */
+  invalidateCredentials(rejectedToken?: string) {
+    this.credentials.invalidate(rejectedToken);
+  }
+
+  /**
+   * Record that a server accepted the token, resetting any renewal backoff
+   * that invalidateCredentials() built up. Pass the token the request carried.
+   */
+  credentialsAccepted(acceptedToken?: string) {
+    this.credentials.accepted(acceptedToken);
   }
 }
 
