@@ -4,6 +4,7 @@ import { blModel as blModelLlamaIndex } from "@blaxel/llamaindex"
 import { blModel as blModelMastra } from "@blaxel/mastra"
 import { blModel as blModelVercel } from "@blaxel/vercel"
 import { generateText } from "ai"
+import { integrationModel } from "./config.js"
 
 /**
  * This test suite verifies that all model frameworks work with the same set of models.
@@ -12,9 +13,7 @@ import { generateText } from "ai"
 
 // Note: Add more models as needed for comprehensive testing
 // These are the models available in the workspace
-const models = [
-  "sandbox-openai",
-]
+const models = [integrationModel]
 
 describe('All Frameworks - Model Compatibility', () => {
   describe.each(models)('Model: %s', (modelName) => {
