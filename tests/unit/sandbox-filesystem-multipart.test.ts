@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdtempSync, openSync, rmSync, truncateSync, utimesSync, writeFileSync, writeSync, closeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,7 +8,7 @@ import type {
   MultipartUploadPartResponse,
   SuccessResponse,
 } from "../../@blaxel/core/src/sandbox/client/index.js";
-import { SandboxFileSystem } from "../../@blaxel/core/src/sandbox/filesystem/filesystem.js";
+import { multipartChunkSize, SandboxFileSystem } from "../../@blaxel/core/src/sandbox/filesystem/filesystem.js";
 
 type MultipartUploadHarness = {
   uploadWithMultipart(
@@ -145,8 +145,60 @@ describe("SandboxFileSystem.writeBinary from a local file path", () => {
     };
 
     await expect(filesystem.writeBinary("/tmp/large.bin", file)).rejects.toThrow(
-      "changed size during upload",
+      "changed during upload",
     );
     expect(abortedUploadIds).toEqual(["upload-shrink"]);
+  });
+
+  it("aborts the upload when the file is rewritten in place at the same size", async () => {
+    const filesystem = createMultipartHarness();
+    const file = tempFile(new Uint8Array(11 * 1024 * 1024));
+    const abortedUploadIds: string[] = [];
+    let completeCalled = false;
+
+    filesystem.initiateMultipartUpload = () => Promise.resolve({ uploadId: "upload-rewrite" });
+    filesystem.uploadPart = async (_uploadId, partNumber) => {
+      if (partNumber === 1) {
+        // Same-size in-place write: every read still returns its full range.
+        const fd = openSync(file, "r+");
+        writeSync(fd, Buffer.from("rewritten"), 0, 9, 0);
+        closeSync(fd);
+        const later = new Date(Date.now() + 5000);
+        utimesSync(file, later, later);
+      }
+      await waitForPartUpload();
+      return { partNumber, etag: `etag-${partNumber}` };
+    };
+    filesystem.completeMultipartUpload = () => {
+      completeCalled = true;
+      return Promise.resolve({ message: "completed" });
+    };
+    filesystem.abortMultipartUpload = (uploadId) => {
+      abortedUploadIds.push(uploadId);
+      return Promise.resolve({ message: "aborted" });
+    };
+
+    await expect(filesystem.writeBinary("/tmp/large.bin", file)).rejects.toThrow(
+      "changed during upload",
+    );
+    expect(completeCalled).toBe(false);
+    expect(abortedUploadIds).toEqual(["upload-rewrite"]);
+  });
+});
+
+describe("multipartChunkSize", () => {
+  const MiB = 1024 * 1024;
+
+  it("keeps 5 MiB parts while the upload fits in 10,000 parts", () => {
+    expect(multipartChunkSize(11 * MiB)).toBe(5 * MiB);
+    expect(multipartChunkSize(10000 * 5 * MiB)).toBe(5 * MiB);
+  });
+
+  it("grows parts so a file over 50,000 MiB still fits in 10,000 parts", () => {
+    const size = 50 * 1024 * MiB + 1;
+    const chunk = multipartChunkSize(size);
+    expect(chunk % MiB).toBe(0);
+    expect(Math.ceil(size / chunk)).toBeLessThanOrEqual(10000);
+    expect(chunk).toBe(6 * MiB);
   });
 });
