@@ -37,7 +37,7 @@
  * Env:
  *   BL_WORKSPACE, BL_API_KEY   auth (BL_ENV=dev to target dev)
  *   IMAGE                      default blaxel/base-image:latest
- *   BL_REGION                  default us-was-1 (eu-dub-1 with BL_ENV=dev)
+ *   BL_REGION                  default us-was-1
  *   MEMORY_MB                  default 2048
  *   SOCKET_PATH                default /root/repro.sock (must be on the exported filesystem)
  *   ARCHIVE_WAIT_MS            how long to wait for the archive to settle, default 300000
@@ -51,7 +51,7 @@
 import { SandboxInstance, settings } from "@blaxel/core"
 
 const IMAGE = process.env.IMAGE || "blaxel/base-image:latest"
-const REGION = process.env.BL_REGION || (process.env.BL_ENV === "dev" ? "eu-dub-1" : "us-was-1")
+const REGION = process.env.BL_REGION || "us-was-1"
 const MEMORY_MB = parseInt(process.env.MEMORY_MB || "2048", 10)
 const ARCHIVE_WAIT_MS = parseInt(process.env.ARCHIVE_WAIT_MS || "300000", 10)
 const SKIP_SOCKET = process.env.SKIP_SOCKET === "1"

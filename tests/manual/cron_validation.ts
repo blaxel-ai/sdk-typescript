@@ -13,7 +13,7 @@
  *   BL_WORKSPACE   workspace name (required)
  *   BL_API_KEY     API key (required)
  *   BL_ENV         "dev" or "prod" (default: prod)
- *   BL_REGION      region (default: us-was-1 for prod, eu-dub-1 for dev)
+ *   BL_REGION      region (default: us-was-1)
  *
  * Run:
  *   cd @blaxel/core && npm run build && cd ../..
@@ -23,7 +23,7 @@ import { SandboxInstance, settings } from "@blaxel/core"
 import { v4 as uuidv4 } from "uuid"
  
 const env = process.env.BL_ENV || "prod"
-const REGION = process.env.BL_REGION || (env === "dev" ? "eu-dub-1" : "us-was-1")
+const REGION = process.env.BL_REGION || "us-was-1"
 const IMAGE = "blaxel/base-image:latest"
 const LABELS = { env: "manual-test", "created-by": "cron-validation-test" }
  

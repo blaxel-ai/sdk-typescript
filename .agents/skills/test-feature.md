@@ -81,7 +81,7 @@ describe('Feature Name', () => {
 - `uniqueName(prefix)` -- generate unique sandbox name
 - `defaultImage` -- `"blaxel/base-image:latest"`
 - `defaultLabels` -- `{ env: "integration-test", language: "typescript", "created-by": "vitest-integration" }`
-- `defaultRegion` -- `"us-was-1"` (prod) or `"eu-dub-1"` (dev, when `BL_ENV=dev`)
+- `defaultRegion` -- `"us-was-1"` unless `BL_REGION` is set
 - `sleep(ms)` -- promise-based delay
 - `waitForSandboxDeployed(name)` -- poll until sandbox is DEPLOYED
 - `waitForSandboxDeletion(name)` -- poll until sandbox is fully gone

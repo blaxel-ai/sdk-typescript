@@ -24,7 +24,7 @@ export function localSandbox(sandboxName: string) {
 
 export async function createOrGetSandbox(config: SandboxCreateConfiguration = {}) {
   const sandboxName = config.name || `test-${uuidv4().replace(/-/g, '').substring(0, 8)}`
-  const region = config.region || process.env.BL_ENV === "dev" ? "eu-dub-1" : "us-pdx-1"
+  const region = config.region || (process.env.BL_ENV === "dev" ? "us-was-1" : "us-pdx-1")
   const image = config.image || "blaxel/nextjs:latest"
   const memory = config.memory || 4096
   const envs = config.envs ?? []

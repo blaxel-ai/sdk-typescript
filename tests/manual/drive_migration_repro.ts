@@ -21,7 +21,7 @@
  *   BL_WORKSPACE     — workspace name (standard SDK auth)
  *   BL_API_KEY       — API key (standard SDK auth)
  *   BL_ENV           — "dev" or "prod" (default: "dev")
- *   BL_DRIVE_REGION  — drive region override (default: eu-dub-1 dev, us-was-1 prod)
+ *   BL_DRIVE_REGION  — drive region override (default: us-was-1)
  *   ITERATIONS       — total migrations to run (default: 10)
  *   CONCURRENCY      — how many run in parallel (default: 5)
  *   FILE_MB          — size of random payload in MB (default: random 5-15MB per
@@ -44,7 +44,7 @@ import { v4 as uuidv4 } from "uuid"
 // ---------------------------------------------------------------------------
 
 const ENV = process.env.BL_ENV || "dev"
-const REGION = process.env.BL_DRIVE_REGION || (ENV === "dev" ? "eu-dub-1" : "us-was-1")
+const REGION = process.env.BL_DRIVE_REGION || "us-was-1"
 const IMAGE = "blaxel/base-image:latest"
 const LABELS = { env: "manual-test", "created-by": "drive-migration-repro" }
 
