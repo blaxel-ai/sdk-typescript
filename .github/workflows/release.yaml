@@ -2,6 +2,11 @@ name: TS SDK Release
 
 on:
   workflow_dispatch:
+    inputs:
+      package:
+        description: "Publish only this package (e.g. @blaxel/core). Empty publishes every package."
+        required: false
+        default: ""
   push:
     branches: ["develop", "main"]
     tags:
@@ -15,6 +20,14 @@ jobs:
     name: Upload to NPM
     runs-on: ubuntu-latest
     environment: ${{ github.ref_type == 'tag' && 'production' || (github.ref_name == 'main' && 'staging' || 'development') }}
+    # npm trusted publishing: npm trades this job's GitHub OIDC token for a
+    # short-lived publish token, so no long-lived NPM_TOKEN is needed.
+    # Each @blaxel/* package must list blaxel-ai/sdk-typescript and
+    # release.yaml as its trusted publisher on npmjs.com (no environment, since
+    # this job publishes from development, staging and production).
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4.4.0
         name: Checkout
@@ -28,6 +41,22 @@ jobs:
         with:
           node-version: 24
           registry-url: "https://registry.npmjs.org"
+      - name: Check npm supports trusted publishing
+        run: |
+          # Trusted publishing needs npm 11.5.1 or later. Fail here rather than
+          # at publish time with an unclear 404.
+          npm_version="$(npm --version)"
+          echo "npm $npm_version"
+          if ! [[ "$npm_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            echo "::error::Cannot read the npm version: $npm_version"
+            exit 1
+          fi
+          IFS='.' read -r major minor patch <<< "$npm_version"
+          patch="${patch%%[^0-9]*}"
+          if [ "$major" -lt 11 ] || { [ "$major" -eq 11 ] && { [ "$minor" -lt 5 ] || { [ "$minor" -eq 5 ] && [ "$patch" -lt 1 ]; }; }; }; then
+            echo "::error::npm $npm_version is too old for trusted publishing (needs 11.5.1+)"
+            exit 1
+          fi
       - name: Set version
         run: |
           if [ "$DEPLOY_ENV" == "production" ]; then
@@ -52,18 +81,24 @@ jobs:
           fi
       - name: Publish to NPM
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
+          PACKAGE: ${{ inputs.package }}
         run: |
           bun install
           bun run build
           node scripts/replace-workspace-versions.js
-          if [ "$DEPLOY_ENV" == "production" ]; then
-            npm publish --workspaces --access public --tag latest
-          elif [ "$DEPLOY_ENV" == "staging" ]; then
-            npm publish --workspaces --access public --tag preview
+          # A manual run can publish a single package, e.g. to validate its
+          # trusted publisher on npmjs.com before the others are set up.
+          if [ -n "$PACKAGE" ]; then
+            target=(--workspace "$PACKAGE")
           else
-            npm publish --workspaces --access public --tag dev
+            target=(--workspaces)
+          fi
+          if [ "$DEPLOY_ENV" == "production" ]; then
+            npm publish "${target[@]}" --access public --tag latest
+          elif [ "$DEPLOY_ENV" == "staging" ]; then
+            npm publish "${target[@]}" --access public --tag preview
+          else
+            npm publish "${target[@]}" --access public --tag dev
           fi
