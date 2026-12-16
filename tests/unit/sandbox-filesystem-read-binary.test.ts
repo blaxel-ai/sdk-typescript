@@ -64,8 +64,10 @@ describe("SandboxFileSystem.readBinary", () => {
   });
 
   it("falls back to the response body when data is not binary-like", async () => {
+    // A falsy data is rejected by handleResponseError; the client hands back
+    // a non-binary object (e.g. {}) when it could not parse the body as a blob.
     const response = new Response("body-bytes", { status: 200 });
-    const { filesystem } = createReadBinaryHarness(undefined, response);
+    const { filesystem } = createReadBinaryHarness({}, response);
 
     const blob = await filesystem.readBinary("/tmp/file.bin");
 

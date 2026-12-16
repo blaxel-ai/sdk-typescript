@@ -39,7 +39,12 @@ describe("SandboxInstance.list() H2 session deduplication", () => {
     vi.restoreAllMocks();
   });
 
-  it("calls h2Pool.get() once for N sandboxes in the same region", async () => {
+  // list() maps each sandbox through h2Pool.get(), which shares one in-flight
+  // session per domain, so the invariant is one domain (and one session) per
+  // region rather than one call per region.
+  const requestedDomains = () => new Set(h2GetSpy.mock.calls.map((call) => call[0]));
+
+  it("asks h2Pool for one domain for N sandboxes in the same region", async () => {
     const sandboxes = Array.from({ length: 10 }, (_, i) =>
       makeSandbox(`sb-${i}`, "us-east-1"),
     );
@@ -49,16 +54,16 @@ describe("SandboxInstance.list() H2 session deduplication", () => {
     } as any);
     h2GetSpy.mockResolvedValue(fakeSessionA);
 
-    const instances = await SandboxInstance.list();
+    const { data: instances } = await SandboxInstance.list();
 
-    expect(h2GetSpy).toHaveBeenCalledTimes(1);
+    expect(requestedDomains().size).toBe(1);
     expect(instances).toHaveLength(10);
     for (const inst of instances) {
       expect(inst.h2Session).toBe(fakeSessionA);
     }
   });
 
-  it("calls h2Pool.get() exactly twice for sandboxes across 2 regions", async () => {
+  it("asks h2Pool for exactly two domains for sandboxes across 2 regions", async () => {
     const sandboxes = [
       makeSandbox("sb-0", "us-east-1"),
       makeSandbox("sb-1", "us-east-1"),
@@ -76,9 +81,9 @@ describe("SandboxInstance.list() H2 session deduplication", () => {
       return {} as any;
     });
 
-    const instances = await SandboxInstance.list();
+    const { data: instances } = await SandboxInstance.list();
 
-    expect(h2GetSpy).toHaveBeenCalledTimes(2);
+    expect(requestedDomains().size).toBe(2);
     expect(instances).toHaveLength(5);
 
     for (const inst of [instances[0], instances[1], instances[4]]) {
@@ -100,7 +105,7 @@ describe("SandboxInstance.list() H2 session deduplication", () => {
     } as any);
     h2GetSpy.mockResolvedValue(fakeSessionA);
 
-    const instances = await SandboxInstance.list();
+    const { data: instances } = await SandboxInstance.list();
 
     for (const inst of instances) {
       expect(inst.h2Session).toBe(fakeSessionA);
@@ -121,7 +126,7 @@ describe("SandboxInstance.list() H2 session deduplication", () => {
     } as any);
     h2GetSpy.mockResolvedValue(fakeSessionA);
 
-    const instances = await SandboxInstance.list();
+    const { data: instances } = await SandboxInstance.list();
 
     expect(h2GetSpy).toHaveBeenCalledTimes(1);
     expect(instances).toHaveLength(3);
@@ -145,7 +150,7 @@ describe("SandboxInstance.list() H2 session deduplication", () => {
     settings.config.disableH2 = true;
 
     try {
-      const instances = await SandboxInstance.list();
+      const { data: instances } = await SandboxInstance.list();
 
       expect(h2GetSpy).not.toHaveBeenCalled();
       expect(instances).toHaveLength(2);
