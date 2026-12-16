@@ -90,8 +90,8 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           branch: automated/update-sdk-definitions
-          commit-message: "chore: update SDK definitions from upstream OpenAPI specs"
-          title: "chore: update SDK definitions from upstream OpenAPI specs"
+          commit-message: "feat(api): update SDK definitions from upstream OpenAPI specs"
+          title: "feat(api): update SDK definitions from upstream OpenAPI specs"
           body: |
             Automated PR to sync the generated SDK clients with the latest OpenAPI specs from:
             - [`blaxel-ai/sandbox`](https://github.com/blaxel-ai/sandbox) (sandbox client)
