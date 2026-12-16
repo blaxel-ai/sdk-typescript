@@ -15,6 +15,10 @@ jobs:
     name: Upload to NPM
     runs-on: ubuntu-latest
     environment: ${{ github.ref_type == 'tag' && 'production' || (github.ref_name == 'main' && 'staging' || 'development') }}
+    # id-token lets npm trusted publishing (OIDC) authenticate the publish; no NPM_TOKEN needed.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v4.4.0
         name: Checkout
@@ -52,8 +56,6 @@ jobs:
           fi
       - name: Publish to NPM
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           POSTHOG_KEY: ${{ secrets.POSTHOG_KEY }}
         run: |
