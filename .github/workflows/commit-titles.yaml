@@ -1,0 +1,47 @@
+name: Commit titles
+
+# release-please builds CHANGELOG.md and the next version from the titles of
+# the commits on main, and silently skips any it cannot parse. PRs are squash
+# merged with "commit or PR title": a one-commit PR lands with its commit
+# title, a longer one with the PR title. Both must read "type(scope): summary"
+# (https://www.conventionalcommits.org/).
+on:
+  pull_request:
+    branches:
+      - main
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  conventional:
+    # The org-standards app opens "Sync company agent guardrails" PRs; their
+    # title is not ours to change, and they never need a changelog entry.
+    if: github.event.pull_request.user.login != 'blaxel-org-standards[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the title that will land on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          # Case-insensitive like release-please; scopes may be package names
+          # such as fix(@blaxel/core).
+          pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-zA-Z0-9_./@-]+\))?!?: .+'
+          if [ "$COMMITS" = 1 ]; then
+            title=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" --jq '.[0].commit.message | split("\n")[0]')
+            what="commit title (a one-commit PR is squashed with its commit title)"
+          else
+            title=$PR_TITLE
+            what="PR title (a PR with several commits is squashed with its PR title)"
+          fi
+          if ! grep -Eiq "$pattern" <<< "$title"; then
+            echo "::error::The $what is not a conventional commit, so release-please would leave it out of the changelog: $title"
+            echo "Reword it as 'type(scope): summary', e.g. 'fix(sandbox): ...'."
+            exit 1
+          fi
+          echo "Conventional $what: $title"

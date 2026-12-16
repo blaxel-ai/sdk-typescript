@@ -8,8 +8,7 @@ on:
     types: [update-sdk-definitions]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   update-definitions:
@@ -84,14 +83,26 @@ jobs:
             git status --short
           fi
 
+      # The org does not let the Actions token open pull requests, so the PR is
+      # opened as the blaxel-pr-bot app, like release-please.yml does.
+      - name: Create a GitHub App token
+        if: steps.diff.outputs.changed == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ vars.PR_BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PR_BOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Create pull request
         if: steps.diff.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v7.0.8
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
           branch: automated/update-sdk-definitions
-          commit-message: "chore: update SDK definitions from upstream OpenAPI specs"
-          title: "chore: update SDK definitions from upstream OpenAPI specs"
+          commit-message: "feat(api): update SDK definitions from upstream OpenAPI specs"
+          title: "feat(api): update SDK definitions from upstream OpenAPI specs"
           body: |
             Automated PR to sync the generated SDK clients with the latest OpenAPI specs from:
             - [`blaxel-ai/sandbox`](https://github.com/blaxel-ai/sandbox) (sandbox client)

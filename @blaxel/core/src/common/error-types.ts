@@ -17,6 +17,8 @@ export type BlaxelGatewayErrorCode =
   | "WORKLOAD_UNAVAILABLE"
   /** The workload failed and will not serve. */
   | "WORKLOAD_FAILED"
+  /** 410: the workload was deleted; create a new one. */
+  | "WORKLOAD_DELETED"
   /** Retryable: routing is briefly unavailable. */
   | "ROUTING_UNAVAILABLE"
   /** 401: no credentials were sent. */
