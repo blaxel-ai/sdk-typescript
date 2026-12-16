@@ -1,5 +1,5 @@
 import { Sandbox } from "../../client/types.gen.js";
-import { fs } from "../../common/node.js";
+import { crypto, fs } from "../../common/node.js";
 import { settings } from "../../common/settings.js";
 import { withUploadSlot } from "../../common/h2fetch.js";
 import { isTransientResetError, retryOnTransientReset } from "../../common/transient-retry.js";
@@ -16,6 +16,18 @@ import type { FilesystemReadTreeOptions } from "./types.js";
 const MULTIPART_THRESHOLD = 5 * 1024 * 1024; // 5MB
 const CHUNK_SIZE = 5 * 1024 * 1024; // 5MB per part
 const MAX_PARALLEL_UPLOADS = 3; // Maximum workers when the H2 upload cap is disabled
+const MAX_MULTIPART_PARTS = 10000; // The multipart API accepts part numbers 1-10000
+const CHUNK_ALIGNMENT = 1024 * 1024; // Grow parts in whole MiB for very large uploads
+
+/**
+ * Part size for a multipart upload of `size` bytes: 5 MiB, grown (in whole MiB)
+ * just enough that the upload fits in the API's 10,000 parts.
+ */
+export function multipartChunkSize(size: number): number {
+  const minimum = Math.ceil(size / MAX_MULTIPART_PARTS);
+  if (minimum <= CHUNK_SIZE) return CHUNK_SIZE;
+  return Math.ceil(minimum / CHUNK_ALIGNMENT) * CHUNK_ALIGNMENT;
+}
 
 // The transient-reset classifier and retry loop live in
 // common/transient-retry.ts, shared with the idempotent sandbox-op retry
@@ -178,8 +190,20 @@ export class SandboxFileSystem extends SandboxAction {
       if (!fs) {
         throw new Error("File path upload is only supported in Node.js environments");
       }
-      const buffer = fs.readFileSync(content);
-      fileBlob = new Blob([buffer]);
+      // Open once and take the size from the handle, so the upload decision
+      // and every byte range come from the same file even if the path is
+      // replaced meanwhile. Files over MULTIPART_THRESHOLD stream part by part
+      // from disk: reading them whole hits Node's 2 GiB Buffer limit.
+      const handle = await fs.promises.open(content, "r");
+      try {
+        const stat = await handle.stat();
+        if (stat.size > MULTIPART_THRESHOLD) {
+          return await this.uploadFileWithMultipart(path, content, handle, stat, "0644");
+        }
+        fileBlob = new Blob([await handle.readFile()]);
+      } finally {
+        await handle.close();
+      }
     } else {
       // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment
       const typeName = (content as any)?.constructor?.name ?? typeof content;
@@ -827,7 +851,78 @@ export class SandboxFileSystem extends SandboxAction {
     return data;
   }
 
+  /**
+   * Multipart upload of an open local file, read part by part. Never loads the
+   * whole file in memory. Each read must return its full range, and the file's
+   * size and modification times must not change before completion; otherwise
+   * the upload is aborted rather than publishing a mix of two file versions.
+   */
+  private async uploadFileWithMultipart(
+    path: string,
+    filePath: string,
+    handle: import("fs").promises.FileHandle,
+    stat: import("fs").Stats,
+    permissions: string = "0644",
+  ): Promise<SuccessResponse> {
+    const changed = () => new Error(`Failed to upload ${filePath}: the file changed during upload`);
+    const readRange = async (start: number, end: number): Promise<Buffer> => {
+      const length = end - start;
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, start);
+      if (bytesRead !== length) throw changed();
+      return buffer;
+    };
+    const hasher = crypto;
+    if (!hasher) {
+      throw new Error("File streaming upload is only supported in Node.js environments");
+    }
+    const digest = (buffer: Buffer) => hasher.createHash("sha256").update(buffer).digest("hex");
+    // Digest of each uploaded range, kept to settle an ambiguous metadata change.
+    const uploaded = new Map<number, string>();
+
+    return this.uploadPartsWithMultipart(path, stat.size, async (start, end) => {
+      const buffer = await readRange(start, end);
+      uploaded.set(start, digest(buffer));
+      return new Blob([buffer]);
+    }, permissions, async () => {
+      const now = await handle.stat();
+      if (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) throw changed();
+      if (now.ctimeMs === stat.ctimeMs) return;
+      // Only ctime moved: a rename or rotation (bytes intact) looks the same
+      // as a rewrite that restored mtime (bytes changed). Re-read the open
+      // file and compare each range with what was uploaded to tell them apart.
+      for (const [start, expected] of uploaded) {
+        const end = Math.min(start + multipartChunkSize(stat.size), stat.size);
+        if (digest(await readRange(start, end)) !== expected) throw changed();
+      }
+      // A write during the comparison (e.g. a last append) must not slip by.
+      const after = await handle.stat();
+      if (after.size !== now.size || after.mtimeMs !== now.mtimeMs || after.ctimeMs !== now.ctimeMs) {
+        throw changed();
+      }
+    });
+  }
+
   private async uploadWithMultipart(path: string, blob: Blob, permissions: string = "0644"): Promise<SuccessResponse> {
+    return this.uploadPartsWithMultipart(path, blob.size, (start, end) => blob.slice(start, end), permissions);
+  }
+
+  /**
+   * Upload `size` bytes as multipart parts. `readChunk(start, end)` returns the
+   * bytes of one part, read only when that part is about to upload, so at most
+   * one part per worker is held in memory.
+   */
+  private async uploadPartsWithMultipart(
+    path: string,
+    size: number,
+    readChunk: (start: number, end: number) => Blob | Promise<Blob>,
+    permissions: string = "0644",
+    beforeComplete?: () => Promise<void>,
+  ): Promise<SuccessResponse> {
+    // Sized so the upload never needs more parts than the API accepts.
+    const chunkSize = multipartChunkSize(size);
+    const numParts = Math.ceil(size / chunkSize);
+
     // Initiate multipart upload
 
     const initResponse = await this.initiateMultipartUpload(path, permissions);
@@ -839,8 +934,6 @@ export class SandboxFileSystem extends SandboxAction {
     }
 
     try {
-      const size = blob.size;
-      const numParts = Math.ceil(size / CHUNK_SIZE);
       const parts: Array<MultipartPartInfo> = [];
 
       // Bound concurrent upload-part streams on the shared H2 connection so many
@@ -867,15 +960,14 @@ export class SandboxFileSystem extends SandboxAction {
           const partNumber = nextPartNumber++;
           if (partNumber > numParts) return;
 
-          const start = (partNumber - 1) * CHUNK_SIZE;
-          const end = Math.min(start + CHUNK_SIZE, size);
-          const chunk = blob.slice(start, end);
-
-          // Slot acquired per-attempt inside the retry (see writeBinary): bounds
-          // concurrent part streams, not retry sequences; freed during backoff.
-          const doPart = () => this.uploadPart(uploadId, partNumber, chunk);
-          const partWithSlot = h2Domain ? () => withUploadSlot(h2Domain, doPart) : doPart;
+          const start = (partNumber - 1) * chunkSize;
+          const end = Math.min(start + chunkSize, size);
           try {
+            const chunk = await readChunk(start, end);
+            // Slot acquired per-attempt inside the retry (see writeBinary): bounds
+            // concurrent part streams, not retry sequences; freed during backoff.
+            const doPart = () => this.uploadPart(uploadId, partNumber, chunk);
+            const partWithSlot = h2Domain ? () => withUploadSlot(h2Domain, doPart) : doPart;
             parts.push(await retryOnTransient(partWithSlot));
           } catch (error) {
             if (!stopped) {
@@ -894,6 +986,8 @@ export class SandboxFileSystem extends SandboxAction {
       // Sort parts by partNumber to ensure correct order
 
       parts.sort((a, b) => (a.partNumber ?? 0) - (b.partNumber ?? 0));
+
+      if (beforeComplete) await beforeComplete();
 
       // Complete the upload
 
