@@ -29,7 +29,9 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           COMMITS: ${{ github.event.pull_request.commits }}
         run: |
-          pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-zA-Z0-9_./-]+\))?!?: .+'
+          # Case-insensitive like release-please; scopes may be package names
+          # such as fix(@blaxel/core).
+          pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert)(\([a-zA-Z0-9_./@-]+\))?!?: .+'
           if [ "$COMMITS" = 1 ]; then
             title=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" --jq '.[0].commit.message | split("\n")[0]')
             what="commit title (a one-commit PR is squashed with its commit title)"
@@ -37,7 +39,7 @@ jobs:
             title=$PR_TITLE
             what="PR title (a PR with several commits is squashed with its PR title)"
           fi
-          if ! grep -Eq "$pattern" <<< "$title"; then
+          if ! grep -Eiq "$pattern" <<< "$title"; then
             echo "::error::The $what is not a conventional commit, so release-please would leave it out of the changelog: $title"
             echo "Reword it as 'type(scope): summary', e.g. 'fix(sandbox): ...'."
             exit 1
