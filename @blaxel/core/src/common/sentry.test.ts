@@ -199,6 +199,62 @@ describe("SDK Sentry boundary", () => {
     }
   });
 
+  it("does not report the SDK's own typed API/operational errors", async () => {
+    const fetchMock = createFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { flushSentry, initSentry } = await import("./sentry.js");
+    initSentry();
+
+    // These are thrown on purpose by the SDK to surface a server response or an
+    // expected operational condition — not unhandled SDK faults. Each one has an
+    // SDK-owned stack (makeSdkError is defined in this file under the package
+    // root), so only the name-based exclusion keeps them out of telemetry.
+    for (const name of [
+      "ResponseError",
+      "SandboxGatewayError",
+      "SandboxFileExistsError",
+      "SandboxDriveSetupError",
+      "SandboxCreationTimeoutError",
+      "CredentialsError",
+    ]) {
+      const error = makeSdkError();
+      error.name = name;
+      emitUncaughtExceptionMonitor(error);
+    }
+    await flushSentry();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("still reports a genuine SDK-owned Error that shares the scrubbed title", async () => {
+    const fetchMock = createFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { flushSentry, initSentry } = await import("./sentry.js");
+    initSentry();
+
+    // A real defect surfaces as a plain Error/TypeError/RangeError, never as one
+    // of the intentional typed-error names, so the exclusion must not swallow it
+    // even though its reported title is the same "Error: Unhandled SDK exception".
+    const plainError = makeSdkError("genuine SDK defect");
+    plainError.name = "Error";
+    emitUncaughtExceptionMonitor(plainError);
+    emitUncaughtExceptionMonitor(makeSdkError("another defect"));
+    await flushSentry();
+
+    const events = eventsFromFetch(fetchMock);
+    expect(events).toHaveLength(2);
+    expect(events[0].exception?.values[0]).toMatchObject({
+      type: "Error",
+      value: "Unhandled SDK exception",
+    });
+    expect(events[1].exception?.values[0]).toMatchObject({
+      type: "TypeError",
+      value: "Unhandled SDK exception",
+    });
+  });
+
   it("does not attribute an application-owned exception with a later SDK frame", async () => {
     const fetchMock = createFetchMock();
     vi.stubGlobal("fetch", fetchMock);
@@ -558,5 +614,39 @@ describe("SDK Sentry boundary", () => {
       .map((event) => event.tags.reason)
       .sort();
     expect(reportedReasons).toEqual(["establish-failure", "no-session"]);
+  });
+
+  it("reports an on-demand establish failure but not a speculative warm one", async () => {
+    const fetchMock = createFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { flushSentry, initSentry } = await import("./sentry.js");
+    initSentry();
+    const { H2Pool } = await import("./h2pool.js");
+    const pool = new H2Pool();
+    (pool as unknown as { _establish: () => Promise<never> })._establish = () =>
+      Promise.reject(new Error("connect refused"));
+    const domain = "any.us-pdx-1.bl.run";
+
+    // Fire-and-forget warm: establish fails, but no request is degraded, so no
+    // Sentry degradation warning is emitted.
+    pool.warm(domain);
+    await (
+      pool as unknown as { inflight: Map<string, Promise<unknown>> }
+    ).inflight.get(domain);
+    await flushSentry();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // On-demand get: establish fails while serving a real request, which is a
+    // true transport degradation and is reported.
+    await pool.get(domain);
+    await flushSentry();
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(eventFromFetch(fetchMock)).toMatchObject({
+      level: "warning",
+      message: "h2 transport degradation: establish-failure",
+      fingerprint: ["h2-degradation", "establish-failure", "blaxel-edge:prod:us-pdx-1"],
+    });
   });
 });
