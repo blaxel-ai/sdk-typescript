@@ -5,7 +5,6 @@ import { Metadata, MetadataLabels, SandboxRuntime, Sandbox, SandboxSpec } from "
 import { crypto, fs, os, path } from "../common/node.js";
 import { settings } from "../common/settings.js";
 import { backoffDelayMs, POLL_MAX_INTERVAL_MS } from "../common/transient-retry.js";
-import archiver from "archiver";
 
 function ensureNodeEnvironment(): void {
   if (!fs || !os || !path || !crypto) {
@@ -854,6 +853,14 @@ export class ImageInstance {
   }
 
   private async _createZip(buildDir: string): Promise<Uint8Array> {
+    // Load `archiver` lazily. Importing `@blaxel/core` re-exports this module,
+    // and a top-level `import archiver` would eagerly pull in the
+    // archiver -> lazystream -> readable-stream chain for every consumer. That
+    // chain breaks under bundlers that dedupe readable-stream to v4 (which
+    // dropped the `readable-stream/passthrough` subpath lazystream requires),
+    // surfacing as "Cannot find module 'readable-stream/passthrough'". Only an
+    // actual image build needs archiver, so defer the load until zip time.
+    const { default: archiver } = await import("archiver");
     return new Promise((resolve, reject) => {
       const chunks: Uint8Array[] = [];
 
