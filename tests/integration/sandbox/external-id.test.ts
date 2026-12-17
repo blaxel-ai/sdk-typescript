@@ -215,4 +215,30 @@ describe('Sandbox externalId', () => {
       ).rejects.toBeDefined()
     })
   })
+
+  describe('createIfNotExists by externalId', () => {
+    it('returns the sandbox of the external ID instead of creating another', async () => {
+      const externalId = `cine-${Date.now()}`
+
+      const first = await SandboxInstance.createIfNotExists({ externalId, region: defaultRegion, labels: defaultLabels, image: defaultImage })
+      createdSandboxes.push(first.metadata.name!)
+      expect(first.metadata.externalId).toBe(externalId)
+
+      const second = await SandboxInstance.createIfNotExists({ externalId, region: defaultRegion, labels: defaultLabels, image: defaultImage })
+      expect(second.metadata.name).toBe(first.metadata.name)
+    })
+
+    it('creates a single sandbox when calls race', async () => {
+      const externalId = `cine-race-${Date.now()}`
+
+      const sandboxes = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          SandboxInstance.createIfNotExists({ externalId, region: defaultRegion, labels: defaultLabels, image: defaultImage })
+        )
+      )
+      const names = new Set(sandboxes.map((sandbox) => sandbox.metadata.name!))
+      createdSandboxes.push(...names)
+      expect(names.size).toBe(1)
+    })
+  })
 })
