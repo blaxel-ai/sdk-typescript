@@ -694,8 +694,12 @@ function _h2Send(
             cleanupActiveRequest();
             finish();
           };
+          // Backpressure: stop reading (and let HTTP/2 flow control stop the
+          // sender) once the reader is a buffer ahead, resume from pull().
           req.on("data", (chunk: Buffer) => {
-            if (!streamClosed) controller.enqueue(new Uint8Array(chunk));
+            if (streamClosed) return;
+            controller.enqueue(new Uint8Array(chunk));
+            if ((controller.desiredSize ?? 1) <= 0) req.pause();
           });
           req.on("end", () => {
             finishStream(() => controller.close());
@@ -703,6 +707,9 @@ function _h2Send(
           req.on("error", (err) => {
             finishStream(() => controller.error(err));
           });
+        },
+        pull() {
+          if (!streamClosed && req.isPaused()) req.resume();
         },
         cancel() {
           req?.close();

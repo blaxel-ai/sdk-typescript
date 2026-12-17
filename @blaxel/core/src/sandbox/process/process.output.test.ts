@@ -112,6 +112,19 @@ describe("process output ranges", () => {
     expect(result.stdout).toBe("the whole output");
   });
 
+  it("wait rejects with the caller's reason when cancelled while reading the output", async () => {
+    const controller = new AbortController();
+    serve((url, request) => {
+      if (url.pathname.endsWith("/logs/raw")) {
+        controller.abort(new Error("stop"));
+        if (request.signal.aborted) throw request.signal.reason;
+        return raw("whole");
+      }
+      return json({ pid: "42", status: "completed", exitCode: 0, stdout: `${MARKER}tail`, stderr: "", logs: "" });
+    });
+    await expect(new SandboxProcess(sandbox).wait("build", { signal: controller.signal })).rejects.toThrow("stop");
+  });
+
   it("does not read ranges when nothing was truncated", async () => {
     const fetch = serve((url) => url.pathname.endsWith("/wait")
       ? json({ pid: "42", status: "completed", exitCode: 0, stdout: "short", stderr: "", logs: "short" })
@@ -178,6 +191,51 @@ describe("filesystem streamed reads", () => {
     await new SandboxFileSystem(sandbox, new SandboxProcess(sandbox)).download("/app/secret.bin", destination, { mode: 0o640 });
     expect(partialMode).toBe(0o600);
     expect(nodeFs.statSync(destination).mode & 0o777).toBe(0o640);
+    nodeFs.rmSync(dir, { recursive: true });
+  });
+
+  it("readStream rejects a directory instead of returning its listing", async () => {
+    serve(() => json({ name: "app", path: "/app", files: [], subdirectories: [] }));
+    const fsys = new SandboxFileSystem(sandbox, new SandboxProcess(sandbox));
+    await expect(fsys.readStream("/app")).rejects.toThrow("is a directory");
+
+    // A JSON file is a download: it carries Content-Disposition.
+    serve(() => new Response("{}", { headers: { "content-type": "application/json", "content-disposition": 'attachment; filename="a.json"' } }));
+    expect(await new Response(await fsys.readStream("/app/a.json")).text()).toBe("{}");
+  });
+
+  it("download keeps the mode of the file it replaces unless one is given", async () => {
+    const dir = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "bl-download-"));
+    const destination = nodePath.join(dir, "key.pem");
+    nodeFs.writeFileSync(destination, "old", { mode: 0o600 });
+    nodeFs.chmodSync(destination, 0o600);
+    const fsys = new SandboxFileSystem(sandbox, new SandboxProcess(sandbox));
+    serve(() => new Response(bytes, { headers: { "content-type": "application/octet-stream" } }));
+    await fsys.download("/app/key.pem", destination);
+    expect(nodeFs.statSync(destination).mode & 0o777).toBe(0o600);
+    await fsys.download("/app/key.pem", destination, { mode: 0o644 });
+    expect(nodeFs.statSync(destination).mode & 0o777).toBe(0o644);
+    nodeFs.rmSync(destination);
+    await fsys.download("/app/key.pem", destination);
+    expect(nodeFs.statSync(destination).mode & 0o777).toBe(0o644);
+    nodeFs.rmSync(dir, { recursive: true });
+  });
+
+  it("download keeps writing a chunk until all of it is on disk", async () => {
+    const dir = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "bl-download-"));
+    const destination = nodePath.join(dir, "out.bin");
+    const realOpen = nodeFs.promises.open;
+    // A file handle whose write() takes at most 3 bytes at a time.
+    vi.spyOn(nodeFs.promises, "open").mockImplementation(async (...args: Parameters<typeof realOpen>) => {
+      const handle = await realOpen(...args);
+      const write = handle.write.bind(handle) as (b: Uint8Array, offset: number, length: number) => Promise<{ bytesWritten: number }>;
+      return Object.assign(handle, {
+        write: (buffer: Uint8Array, offset = 0) => write(buffer, offset, Math.min(3, buffer.length - offset)),
+      });
+    });
+    serve(() => new Response(bytes, { headers: { "content-type": "application/octet-stream" } }));
+    await new SandboxFileSystem(sandbox, new SandboxProcess(sandbox)).download("/app/out.bin", destination);
+    expect(nodeFs.readFileSync(destination, "utf8")).toBe("0123456789");
     nodeFs.rmSync(dir, { recursive: true });
   });
 

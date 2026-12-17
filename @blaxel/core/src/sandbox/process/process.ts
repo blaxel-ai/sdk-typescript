@@ -491,8 +491,8 @@ export class SandboxProcess extends SandboxAction {
       signal?.removeEventListener("abort", cancel);
     }
     // Outside the deadline: the process has ended, reading its output must not
-    // turn that into a timeout.
-    return this.withWholeOutput(ended, identifier);
+    // turn that into a timeout. The caller's signal still cancels it.
+    return this.withWholeOutput(ended, identifier, signal);
   }
 
   /** One long-poll on GET /process/{identifier}/wait; undefined when the sandbox predates the route. */
@@ -741,8 +741,8 @@ export class SandboxProcess extends SandboxAction {
    * sandbox's truncation line when its head was released; undefined when the
    * sandbox predates output ranges.
    */
-  private async wholeOutput(identifier: string, stream: ProcessOutputStream): Promise<string | undefined> {
-    const range = await this.readOutputRange(identifier, { stream });
+  private async wholeOutput(identifier: string, stream: ProcessOutputStream, signal?: AbortSignal): Promise<string | undefined> {
+    const range = await this.readOutputRange(identifier, { stream, signal });
     if (!range) return undefined;
     const text = new TextDecoder().decode(range.data);
     return range.retainedOffset > 0 ? TRUNCATION_MARKER + text : text;
@@ -752,16 +752,19 @@ export class SandboxProcess extends SandboxAction {
    * Replaces the 64 KB (or 4 MB) output tails of an ended process with
    * everything the sandbox holds. The tails are kept if the sandbox cannot
    * serve output ranges or the read fails: they already say they are partial.
+   * Cancelling `signal` rejects with its reason instead.
    */
-  private async withWholeOutput<T extends ProcessOutputFields>(result: T, identifier: string): Promise<T> {
+  private async withWholeOutput<T extends ProcessOutputFields>(result: T, identifier: string, signal?: AbortSignal): Promise<T> {
     if (!isTruncated(result.stdout) && !isTruncated(result.stderr)) return result;
     const id = result.pid || identifier;
     try {
-      const stdout = isTruncated(result.stdout) ? await this.wholeOutput(id, "stdout") : result.stdout;
-      const stderr = isTruncated(result.stderr) ? await this.wholeOutput(id, "stderr") : result.stderr;
+      signal?.throwIfAborted();
+      const stdout = isTruncated(result.stdout) ? await this.wholeOutput(id, "stdout", signal) : result.stdout;
+      const stderr = isTruncated(result.stderr) ? await this.wholeOutput(id, "stderr", signal) : result.stderr;
       if (stdout === undefined || stderr === undefined) return result;
       return { ...result, stdout, stderr, logs: stdout + stderr };
     } catch {
+      signal?.throwIfAborted();
       return result;
     }
   }

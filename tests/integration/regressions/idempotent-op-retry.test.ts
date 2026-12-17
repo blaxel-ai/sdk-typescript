@@ -31,6 +31,14 @@ const reset = () => {
   throw econnreset();
 };
 const ok = (data: unknown) => () => ({ response: { ok: true, status: 200 }, data, error: undefined });
+// GET /process/{identifier}/logs/raw: the bytes, with the range in headers.
+const rawOk = (text: string) => () => ({
+  response: { ok: true, status: 200, headers: new Headers({ "X-Log-Size": String(text.length), "X-Process-Status": "completed" }) },
+  data: new TextEncoder().encode(text).buffer,
+  error: undefined,
+});
+// The plain-text 404 gin sends for a route an older sandbox does not have.
+const noRoute = () => () => ({ response: { ok: false, status: 404 }, data: undefined, error: "404 page not found" });
 const httpErr = (status: number) => () => ({ response: { ok: false, status }, data: undefined, error: { error: "nope" } });
 // A 4xx/5xx whose error BODY text contains a transport marker ("GOAWAY"/"ERR_HTTP2").
 // Must still be treated as an application error (not retried) because a real HTTP
@@ -117,9 +125,17 @@ describe("idempotent sandbox-op retry: reads/list self-heal, non-idempotent ops 
   });
 
   it("process.logs self-heals a transient reset", async () => {
-    const { inst, calls } = makeInstance<SandboxProcess>(SandboxProcess, [reset, ok({ logs: "hi" })]);
+    // stdout: reset then its bytes; stderr: empty.
+    const { inst, calls } = makeInstance<SandboxProcess>(SandboxProcess, [reset, rawOk("hi"), rawOk("")]);
     await expect(inst.logs("1")).resolves.toBe("hi");
-    expect(calls()).toBe(2);
+    expect(calls()).toBe(3);
+  });
+
+  it("process.logs on an older sandbox self-heals a transient reset on the snapshot read", async () => {
+    // No /logs/raw route for stdout or stderr, then the /logs snapshot: reset, then ok.
+    const { inst, calls } = makeInstance<SandboxProcess>(SandboxProcess, [noRoute(), noRoute(), reset, ok({ logs: "hi" })]);
+    await expect(inst.logs("1")).resolves.toBe("hi");
+    expect(calls()).toBe(4);
   });
 
   it("uses the higher read budget (5): self-heals after 4 resets", async () => {

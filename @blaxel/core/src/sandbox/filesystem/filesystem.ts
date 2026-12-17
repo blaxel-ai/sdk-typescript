@@ -433,6 +433,10 @@ export class SandboxFileSystem extends SandboxAction {
         parseAs: "stream",
       }));
       this.handleResponseError(response, data, error);
+      if (isDirectoryListing(response)) {
+        await response.body?.cancel();
+        throw new Error(`Cannot stream ${path}: it is a directory, not a file`);
+      }
       if (!response.body) {
         return new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
       }
@@ -451,9 +455,10 @@ export class SandboxFileSystem extends SandboxAction {
    *
    * @param src - Absolute path of the file in the sandbox.
    * @param destinationPath - Local path to write to; an existing file is overwritten.
-   * @param options - `mode`: permissions of the local file. Defaults to `0o644`.
+   * @param options - `mode`: permissions of the local file. Defaults to the
+   * mode of the file it replaces, or `0o644` for a new file.
    */
-  async download(src: string, destinationPath: string, { mode = 0o644 }: { mode?: number } = {}): Promise<void> {
+  async download(src: string, destinationPath: string, { mode }: { mode?: number } = {}): Promise<void> {
     if (!fs) {
       throw new Error("File download to local filesystem is only supported in Node.js environments");
     }
@@ -464,9 +469,13 @@ export class SandboxFileSystem extends SandboxAction {
     try {
       const reader = stream.getReader();
       for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-        await file.write(chunk.value);
+        // write() may write less than asked: finish the chunk before the next.
+        for (let written = 0; written < chunk.value.length;) {
+          written += (await file.write(chunk.value, written)).bytesWritten;
+        }
       }
-      await file.chmod(mode ?? 0o644);
+      const replaced = await fs.promises.stat(destinationPath).catch(() => undefined);
+      await file.chmod(mode ?? (replaced ? replaced.mode & 0o7777 : 0o644));
       await file.close();
       await fs.promises.rename(partial, destinationPath);
     } catch (error) {
@@ -1076,6 +1085,20 @@ export class SandboxFileSystem extends SandboxAction {
       throw error;
     }
   }
+}
+
+/**
+ * A directory answers GET /filesystem with its JSON listing whatever the
+ * Accept header asks for, while a file download always carries
+ * Content-Disposition. Browsers cannot read that header (the sandbox does not
+ * expose it), so there the check is left to the sandbox, which rejects a
+ * download of a directory since sandbox#462.
+ */
+function isDirectoryListing(response: Response): boolean {
+  if ((globalThis as { window?: unknown }).window !== undefined) return false;
+  return response.status === 200
+    && !response.headers.get("content-disposition")
+    && (response.headers.get("content-type") ?? "").startsWith("application/json");
 }
 
 /**
