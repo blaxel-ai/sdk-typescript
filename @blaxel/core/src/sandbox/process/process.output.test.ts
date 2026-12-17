@@ -144,6 +144,43 @@ describe("filesystem streamed reads", () => {
     expect(await new Response(stream).text()).toBe("0123456789");
   });
 
+  it("readStream cuts a whole-file 200 down to the range when the Range header is ignored", async () => {
+    serve(() => new Response(bytes, { headers: { "content-type": "application/octet-stream" } }));
+    const fsys = new SandboxFileSystem(sandbox, new SandboxProcess(sandbox));
+    expect(await new Response(await fsys.readStream("/app/out.bin", { offset: 2, length: 4 })).text()).toBe("2345");
+    expect(await new Response(await fsys.readStream("/app/out.bin", { offset: 7 })).text()).toBe("789");
+  });
+
+  it("readStream keeps # and ? as part of the file name", async () => {
+    serve((url) => {
+      expect(url.search).toBe("");
+      expect(url.hash).toBe("");
+      expect(decodeURIComponent(url.pathname)).toBe("/filesystem//tmp/report#final?.txt");
+      return new Response(bytes, { headers: { "content-type": "application/octet-stream" } });
+    });
+    const stream = await new SandboxFileSystem(sandbox, new SandboxProcess(sandbox)).readStream("/tmp/report#final?.txt");
+    expect(await new Response(stream).text()).toBe("0123456789");
+  });
+
+  it("download writes a private file privately and applies the mode at the end", async () => {
+    const dir = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "bl-download-"));
+    const destination = nodePath.join(dir, "secret.bin");
+    let partialMode = -1;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(bytes); },
+      pull(controller) {
+        const partial = nodeFs.readdirSync(dir).find((name) => name.endsWith(".part"));
+        partialMode = nodeFs.statSync(nodePath.join(dir, partial as string)).mode & 0o777;
+        controller.close();
+      },
+    });
+    serve(() => new Response(body, { headers: { "content-type": "application/octet-stream" } }));
+    await new SandboxFileSystem(sandbox, new SandboxProcess(sandbox)).download("/app/secret.bin", destination, { mode: 0o640 });
+    expect(partialMode).toBe(0o600);
+    expect(nodeFs.statSync(destination).mode & 0o777).toBe(0o640);
+    nodeFs.rmSync(dir, { recursive: true });
+  });
+
   it("download streams to disk and leaves no partial file on failure", async () => {
     const dir = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "bl-download-"));
     const destination = nodePath.join(dir, "out.bin");

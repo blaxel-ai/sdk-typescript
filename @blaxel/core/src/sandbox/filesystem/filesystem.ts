@@ -436,6 +436,9 @@ export class SandboxFileSystem extends SandboxAction {
       if (!response.body) {
         return new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
       }
+      if (headers.Range && response.status !== 206) {
+        return trimToRange(response.body, offset ?? 0, length);
+      }
       return response.body;
     });
   }
@@ -456,12 +459,14 @@ export class SandboxFileSystem extends SandboxAction {
     }
     const stream = await this.readStream(src);
     const partial = `${destinationPath}.${crypto?.randomUUID() ?? Date.now()}.part`;
-    const file = await fs.promises.open(partial, "w", mode ?? 0o644);
+    // Readable by its owner only until complete; the final mode is set last.
+    const file = await fs.promises.open(partial, "wx", 0o600);
     try {
       const reader = stream.getReader();
       for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
         await file.write(chunk.value);
       }
+      await file.chmod(mode ?? 0o644);
       await file.close();
       await fs.promises.rename(partial, destinationPath);
     } catch (error) {
@@ -1071,4 +1076,52 @@ export class SandboxFileSystem extends SandboxAction {
       throw error;
     }
   }
+}
+
+/**
+ * A sandbox answers a Range request with 206 and just those bytes. A server or
+ * proxy that ignores the header answers 200 with the whole file: skip to
+ * `offset` and stop after `length` bytes here, so a resumed read never
+ * appends the file again from its start.
+ */
+function trimToRange(body: ReadableStream<Uint8Array>, offset: number, length: number | undefined): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let skip = offset;
+  let remaining = length;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      for (;;) {
+        if (remaining === 0) {
+          controller.close();
+          await reader.cancel();
+          return;
+        }
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+          return;
+        }
+        let chunk = value;
+        if (skip > 0) {
+          if (chunk.length <= skip) {
+            skip -= chunk.length;
+            continue;
+          }
+          chunk = chunk.subarray(skip);
+          skip = 0;
+        }
+        if (remaining !== undefined) {
+          chunk = chunk.subarray(0, remaining);
+          remaining -= chunk.length;
+        }
+        if (chunk.length > 0) {
+          controller.enqueue(chunk);
+          return;
+        }
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
 }
