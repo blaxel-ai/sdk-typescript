@@ -387,8 +387,64 @@ export class SandboxFileSystem extends SandboxAction {
   }
 
   /**
+   * Read a file, or a byte range of it, as a stream: bytes arrive as the
+   * sandbox sends them and the file is never held in memory whole. Works in
+   * Node.js and browsers. Opening the stream is retried on transient
+   * connection resets; a failure while reading surfaces as a stream error.
+   *
+   * @param path - Absolute path of the file.
+   * @param options - `offset`: first byte to read, default 0; `length`: most
+   * bytes to read, default to the end of the file; `signal` to cancel.
+   * @returns A ReadableStream of the bytes.
+   * @throws When the path does not exist or is a directory, or with
+   * ResponseError status 416 when `offset` is past the end of the file.
+   *
+   * @example
+   * ```typescript
+   * const stream = await sandbox.fs.readStream("/app/output.jsonl");
+   * const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+   * for (let r = await reader.read(); !r.done; r = await reader.read()) {
+   *   handle(r.value);
+   * }
+   * ```
+   */
+  async readStream(path: string, { offset, length, signal }: {
+    offset?: number; length?: number; signal?: AbortSignal;
+  } = {}): Promise<ReadableStream<Uint8Array>> {
+    if ((offset !== undefined && (!Number.isInteger(offset) || offset < 0))
+      || (length !== undefined && (!Number.isInteger(length) || length < 0))) {
+      throw new RangeError("offset and length must be non-negative integers");
+    }
+    if (length === 0) {
+      return new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+    }
+    path = this.formatPath(path);
+    const headers: Record<string, string> = { Accept: "application/octet-stream" };
+    if (offset !== undefined || length !== undefined) {
+      const start = offset ?? 0;
+      headers.Range = length === undefined ? `bytes=${start}-` : `bytes=${start}-${start + length - 1}`;
+    }
+    return retryOnTransientReset(async () => {
+      const { response, data, error } = await getFilesystemByPath(this.withClient({
+        path: { path },
+        baseUrl: this.url,
+        headers,
+        signal,
+        parseAs: "stream",
+      }));
+      this.handleResponseError(response, data, error);
+      if (!response.body) {
+        return new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+      }
+      return response.body;
+    });
+  }
+
+  /**
    * Copy a file from the sandbox to the local filesystem (Node.js only). The
-   * whole file is held in memory on the way.
+   * file is streamed to disk, never held in memory whole, and written to a
+   * temporary file next to the destination that replaces it only once the
+   * download is complete.
    *
    * @param src - Absolute path of the file in the sandbox.
    * @param destinationPath - Local path to write to; an existing file is overwritten.
@@ -398,10 +454,21 @@ export class SandboxFileSystem extends SandboxAction {
     if (!fs) {
       throw new Error("File download to local filesystem is only supported in Node.js environments");
     }
-    const blob = await this.readBinary(src);
-    const arrayBuffer = await blob.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    fs.writeFileSync(destinationPath, buffer, { mode: mode ?? 0o644 });
+    const stream = await this.readStream(src);
+    const partial = `${destinationPath}.${crypto?.randomUUID() ?? Date.now()}.part`;
+    const file = await fs.promises.open(partial, "w", mode ?? 0o644);
+    try {
+      const reader = stream.getReader();
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        await file.write(chunk.value);
+      }
+      await file.close();
+      await fs.promises.rename(partial, destinationPath);
+    } catch (error) {
+      await file.close().catch(() => undefined);
+      await fs.promises.rm(partial, { force: true });
+      throw error;
+    }
   }
 
   /**

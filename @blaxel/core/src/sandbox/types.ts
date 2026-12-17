@@ -297,3 +297,22 @@ export type ProcessResponseWithLog = PostProcessResponse & {
   /** Stop streaming logs to the callbacks. The process keeps running. */
   close: () => void;
 }
+
+/** One output stream of a process: see `SandboxProcess.readOutput()`. */
+export type ProcessOutputStream = "stdout" | "stderr";
+
+/** A byte range of one output stream of a process, from `SandboxProcess.readOutput()`. */
+export type ProcessOutputRange = {
+  /** The raw bytes of the range. Decode with `new TextDecoder().decode(data)` for text. */
+  data: Uint8Array;
+  /** Absolute offset of the first byte of `data`: the number of bytes the stream produced before it. */
+  offset: number;
+  /** How many bytes the stream had produced when the range was read. */
+  size: number;
+  /** The first offset the sandbox still holds; earlier output was released (each stream keeps its last 32 MB at most). */
+  retainedOffset: number;
+  /** True when the requested offset had been released, so `offset` is later than asked. */
+  truncated: boolean;
+  /** The process status when the range was read. Once it is not `running`, `size` is final. */
+  status: string;
+}

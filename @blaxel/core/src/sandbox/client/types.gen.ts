@@ -2160,6 +2160,57 @@ export type GetProcessByIdentifierLogsResponses = {
 
 export type GetProcessByIdentifierLogsResponse = GetProcessByIdentifierLogsResponses[keyof GetProcessByIdentifierLogsResponses];
 
+export type GetProcessByIdentifierLogsRawData = {
+    body?: never;
+    path: {
+        /**
+         * Process identifier (PID or name)
+         */
+        identifier: string;
+    };
+    query?: {
+        /**
+         * Output stream: stdout (default) or stderr
+         */
+        stream?: 'stdout' | 'stderr';
+        /**
+         * Absolute offset of the first byte to return. Defaults to the first retained byte.
+         */
+        offset?: number;
+        /**
+         * Most bytes to return. Absent or 0: everything up to the current end of the output.
+         */
+        limit?: number;
+    };
+    url: '/process/{identifier}/logs/raw';
+};
+
+export type GetProcessByIdentifierLogsRawErrors = {
+    /**
+     * Invalid stream, offset or limit
+     */
+    400: ErrorResponse;
+    /**
+     * Process or its output not found
+     */
+    404: ErrorResponse;
+    /**
+     * Offset past the end of the output; X-Log-Size holds its size
+     */
+    416: ErrorResponse;
+};
+
+export type GetProcessByIdentifierLogsRawError = GetProcessByIdentifierLogsRawErrors[keyof GetProcessByIdentifierLogsRawErrors];
+
+export type GetProcessByIdentifierLogsRawResponses = {
+    /**
+     * Raw output bytes. Headers: X-Log-Offset (offset of the first byte returned), X-Log-Size (bytes the stream has produced), X-Log-Retained-Offset (first byte still held), X-Log-Truncated (true when the requested offset was no longer held), X-Process-Status (status when the range was read)
+     */
+    200: Blob | File;
+};
+
+export type GetProcessByIdentifierLogsRawResponse = GetProcessByIdentifierLogsRawResponses[keyof GetProcessByIdentifierLogsRawResponses];
+
 export type GetProcessByIdentifierLogsStreamData = {
     body?: never;
     headers?: {
