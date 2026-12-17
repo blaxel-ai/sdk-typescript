@@ -73,6 +73,17 @@ async function statOnVolume(sandbox: SandboxInstance, format: string, path: stri
   return (await sh(sandbox, `sync; echo 3 > /proc/sys/vm/drop_caches; stat -c "${format}" ${path}`)).logs
 }
 
+// Wall time from create to the first command that lists the mount. Measured from
+// this machine, so it includes network round trips.
+async function timeToVolumeReady(volume: string, opts: { memory?: number } = {}): Promise<{ sandbox: SandboxInstance, ms: number }> {
+  const start = Date.now()
+  const sandbox = await newSandbox(volume, opts)
+  const res = await sh(sandbox, `ls ${MOUNT} > /dev/null`)
+  const ms = Date.now() - start
+  expect(res.exitCode).toBe(0)
+  return { sandbox, ms }
+}
+
 async function deleteSandbox(sandbox: SandboxInstance) {
   await SandboxInstance.delete(sandbox.metadata.name)
   await waitForSandboxDeletion(sandbox.metadata.name)
@@ -332,6 +343,62 @@ for i in range(${FILES}):
   })
 })
 
+// A volume full of files must not slow a new sandbox's start, and a fresh sandbox
+// must read back exactly what another one wrote.
+describe.runIf(isSlowTestEnabled("RUN_VOLUME_TESTS") && isSlowTestEnabled("RUN_SLOW_VOLUME_BIG"))("a big, full volume on a fresh sandbox", () => {
+  const TREE = `${MOUNT}/tree`
+  const manifest = (flags = "") => `python3 /tmp/volume-tree.py manifest ${TREE} ${flags}`
+  let readyEmpty: number
+  let readyFull: number
+  let written: { entries: number, meta: string, content: string }
+  let walked: { entries: number, meta: string }
+  let read: { entries: number, meta: string, content: string }
+
+  async function uploadFixture(sandbox: SandboxInstance) {
+    await sandbox.fs.write("/tmp/volume-tree.py", readFileSync(join(fixtures, "volume-tree.py"), "utf8"))
+  }
+
+  beforeAll(async () => {
+    const empty = await timeToVolumeReady(await newVolume("bigempty", 512))
+    readyEmpty = empty.ms
+    await deleteSandbox(empty.sandbox)
+
+    const volume = await newVolume("big", 6144)
+    const writer = await newSandbox(volume, { memory: 4096 })
+    await uploadFixture(writer)
+    const fill = await sh(writer, `python3 /tmp/volume-tree.py fill ${TREE} 200000 && sync`, 3600)
+    expect(fill.exitCode, fill.logs).toBe(0)
+    written = JSON.parse((await sh(writer, manifest(), 1800)).logs) as typeof written
+    await deleteSandbox(writer)
+
+    const full = await timeToVolumeReady(volume, { memory: 4096 })
+    readyFull = full.ms
+    await uploadFixture(full.sandbox)
+    let start = Date.now()
+    walked = JSON.parse((await sh(full.sandbox, manifest("--meta-only"), 1800)).logs) as typeof walked
+    console.log(`[big volume] ready: empty ${readyEmpty} ms, full ${readyFull} ms; cold walk of ${walked.entries} entries: ${Date.now() - start} ms`)
+    start = Date.now()
+    read = JSON.parse((await sh(full.sandbox, manifest(), 1800)).logs) as typeof read
+    console.log(`[big volume] cold read of every file: ${Date.now() - start} ms`)
+  }, 7_200_000)
+
+  it("the writer stored the whole tree", () => {
+    expect(written.entries).toBe(203_200)
+  })
+
+  it("is ready about as fast as an empty volume", () => {
+    expect(readyFull).toBeLessThan(readyEmpty + 5000)
+  })
+
+  it("a fresh sandbox sees every entry with the same owners, modes and links", () => {
+    expect(walked).toEqual({ entries: written.entries, meta: written.meta })
+  })
+
+  it("a fresh sandbox reads back the same contents", () => {
+    expect(read).toEqual(written)
+  })
+})
+
 // Public packages at exact top-level versions, ~50k installed files. No lockfile:
 // the test needs a package manager's file workload, not a reproducible tree.
 const PNPM_PROJECT = {
@@ -353,19 +420,25 @@ const PNPM_PROJECT = {
 
 describe.runIf(isSlowTestEnabled("RUN_VOLUME_TESTS") && isSlowTestEnabled("RUN_SLOW_VOLUME_PNPM"))("pnpm install on a volume", () => {
   const APP = `${MOUNT}/app`
-  const install = `cd ${APP} && /tmp/pnpm install --ignore-scripts --reporter=append-only --store-dir ${MOUNT}/.pnpm-store`
+  const PNPM = `${MOUNT}/.bin/pnpm`
+  const install = `cd ${APP} && ${PNPM} install --ignore-scripts --reporter=append-only --store-dir ${MOUNT}/.pnpm-store`
   const listing = `cd ${APP} && find node_modules | sort | md5sum`
+  let volume: string
   let sandbox: SandboxInstance
   let installed: { exitCode: number, logs: string }
   let listingBefore: string
 
   beforeAll(async () => {
-    sandbox = await newSandbox(await newVolume("pnpm", 6144), { memory: 4096 })
+    volume = await newVolume("pnpm", 6144)
+    sandbox = await newSandbox(volume, { memory: 4096 })
     const arch = (await sh(sandbox, "uname -m")).logs === "aarch64" ? "arm64" : "x64"
-    await sh(sandbox, `python3 -c "import urllib.request; urllib.request.urlretrieve('https://github.com/pnpm/pnpm/releases/download/v9.15.9/pnpm-linuxstatic-${arch}', '/tmp/pnpm')" && chmod +x /tmp/pnpm`, 300)
+    // pnpm lives on the volume so a fresh sandbox can install offline without fetching it.
+    await sh(sandbox, `mkdir -p ${MOUNT}/.bin && python3 -c "import urllib.request; urllib.request.urlretrieve('https://github.com/pnpm/pnpm/releases/download/v9.15.9/pnpm-linuxstatic-${arch}', '${PNPM}')" && chmod +x ${PNPM}`, 300)
     await sandbox.fs.mkdir(APP)
     await sandbox.fs.write(`${APP}/package.json`, JSON.stringify(PNPM_PROJECT, null, 2))
+    const start = Date.now()
     installed = await sh(sandbox, install, 1800)
+    console.log(`[pnpm] cold install: ${Date.now() - start} ms`)
     listingBefore = (await sh(sandbox, listing, 600)).logs
   }, 2_400_000)
 
@@ -379,5 +452,16 @@ describe.runIf(isSlowTestEnabled("RUN_VOLUME_TESTS") && isSlowTestEnabled("RUN_S
     expect(await parkAndWake(sandbox)).toBe(true)
     expect((await sh(sandbox, listing, 600)).logs).toBe(listingBefore)
     expect((await sh(sandbox, `${install} --frozen-lockfile --offline`, 600)).exitCode).toBe(0)
+  })
+
+  it("a fresh sandbox mounting the volume sees the same tree and installs offline", { timeout: 900_000 }, async () => {
+    await deleteSandbox(sandbox)
+    const fresh = await timeToVolumeReady(volume, { memory: 4096 })
+    sandbox = fresh.sandbox
+    expect((await sh(sandbox, listing, 600)).logs).toBe(listingBefore)
+    const start = Date.now()
+    const offline = await sh(sandbox, `${install} --frozen-lockfile --offline`, 600)
+    console.log(`[pnpm] fresh sandbox: ready ${fresh.ms} ms, offline install ${Date.now() - start} ms`)
+    expect(offline.exitCode, offline.logs).toBe(0)
   })
 })
