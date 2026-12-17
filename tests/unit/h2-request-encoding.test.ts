@@ -27,6 +27,9 @@ type OutHeaders = http2.OutgoingHttpHeaders;
 
 /** A stream that records the request headers and whatever body was written. */
 class CapturingStream extends EventEmitter {
+  // h2fetch pauses a response body while its reader is behind (backpressure).
+  pause(): void {}
+  resume(): void {}
   public closed = false;
   public endBody: Buffer | undefined;
   end(body?: Buffer): void {

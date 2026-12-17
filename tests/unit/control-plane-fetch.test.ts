@@ -130,6 +130,9 @@ describe("control-plane H2 routing predicate", () => {
  * hand.
  */
 class MockStream extends EventEmitter {
+  // h2fetch pauses a response body while its reader is behind (backpressure).
+  pause(): void {}
+  resume(): void {}
   public closed = false;
   close(): void {
     this.closed = true;

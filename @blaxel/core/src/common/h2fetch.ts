@@ -683,6 +683,7 @@ function _h2Send(
         return;
       }
 
+      let paused = false;
       const readable = new ReadableStream<Uint8Array>({
         start(controller) {
           streamController = controller;
@@ -699,7 +700,10 @@ function _h2Send(
           req.on("data", (chunk: Buffer) => {
             if (streamClosed) return;
             controller.enqueue(new Uint8Array(chunk));
-            if ((controller.desiredSize ?? 1) <= 0) req.pause();
+            if (!paused && (controller.desiredSize ?? 1) <= 0) {
+              paused = true;
+              req.pause();
+            }
           });
           req.on("end", () => {
             finishStream(() => controller.close());
@@ -709,7 +713,9 @@ function _h2Send(
           });
         },
         pull() {
-          if (!streamClosed && req.isPaused()) req.resume();
+          if (!paused || streamClosed) return;
+          paused = false;
+          req.resume();
         },
         cancel() {
           req?.close();

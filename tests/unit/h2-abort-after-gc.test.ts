@@ -13,6 +13,9 @@ setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
 
 class FakeStream extends EventEmitter {
+  // h2fetch pauses a response body while its reader is behind (backpressure).
+  pause(): void {}
+  resume(): void {}
   end(): void {}
   close(): void {}
 }
