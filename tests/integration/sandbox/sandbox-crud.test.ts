@@ -319,6 +319,30 @@ describe('Sandbox CRUD Operations', () => {
       const deleted = await waitForSandboxDeletion(name)
       expect(deleted).toBe(true)
     })
+
+    it('recreates a sandbox with the same name after delete', async () => {
+      const name = uniqueName("delete-recreate")
+      const marker = "/tmp/delete-recreate-marker.txt"
+      createdSandboxes.push(name)
+
+      const first = await SandboxInstance.create({ name, region: defaultRegion, labels: defaultLabels })
+      await first.fs.write(marker, "first-sandbox")
+      expect(await first.fs.read(marker)).toBe("first-sandbox")
+
+      await SandboxInstance.delete(name)
+      expect(await waitForSandboxDeletion(name)).toBe(true)
+
+      // The name must be free again: a plain create (not createIfNotExists)
+      // has to succeed and return a fresh, working sandbox.
+      const second = await SandboxInstance.create({ name, region: defaultRegion, labels: defaultLabels })
+      expect(second.metadata.name).toBe(name)
+
+      const result = await second.process.exec({ command: "echo 'recreated'", waitForCompletion: true })
+      expect(result.logs).toContain("recreated")
+
+      // The file from the deleted sandbox must not leak into the new one
+      await expect(second.fs.read(marker)).rejects.toThrow()
+    })
   })
 
   describe('updateMetadata', () => {
