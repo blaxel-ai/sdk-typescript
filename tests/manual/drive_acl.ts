@@ -11,7 +11,7 @@
  *   BL_WORKSPACE  — workspace name
  *   BL_API_KEY    — API key with drive + sandbox permissions
  *   BL_ENV        — "dev" or "prod" (default: "dev")
- *   BL_DRIVE_REGION — drive region override (default: eu-dub-1 for dev, us-was-1 for prod)
+ *   BL_DRIVE_REGION — drive region override (default: us-was-1)
  *
  * Usage:
  *   npx tsx tests/manual/drive_acl.ts
@@ -28,7 +28,7 @@ import { v4 as uuidv4 } from "uuid"
 // ---------------------------------------------------------------------------
 
 const ENV = process.env.BL_ENV || "dev"
-const REGION = process.env.BL_DRIVE_REGION || (ENV === "dev" ? "eu-dub-1" : "us-was-1")
+const REGION = process.env.BL_DRIVE_REGION || "us-was-1"
 const IMAGE = "blaxel/base-image:latest"
 const TEST_LABELS = { env: "manual-test", "created-by": "drive-acl-test" }
 const EXEC_TIMEOUT_MS = 30_000

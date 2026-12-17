@@ -8,14 +8,20 @@ import { expect } from 'vitest'
 export const env = process.env.BL_ENV || "prod"
 export const defaultRegion = process.env.BL_REGION || "us-was-1"
 /**
- * Regions that exist in each environment. Dev only has us-was-1 and eu-dub-1.
+ * Regions that exist in each environment. Dev only has us-was-1.
  */
-export const availableRegions = env === "dev" ? ["us-was-1", "eu-dub-1"] : ["us-was-1", "us-pdx-1", "eu-lon-1"]
+export const availableRegions = env === "dev" ? ["us-was-1"] : ["us-was-1", "us-pdx-1", "eu-lon-1"]
+const otherRegion = availableRegions.find((region) => region !== defaultRegion)
 /**
- * A region of the current environment that differs from defaultRegion, for
- * tests that need two distinct regions.
+ * True when the current environment has a region other than defaultRegion.
+ * Tests that need two distinct regions run only then.
  */
-export const alternateRegion = availableRegions.find((region) => region !== defaultRegion) ?? availableRegions[0]
+export const hasAlternateRegion = otherRegion !== undefined
+/**
+ * A region of the current environment that differs from defaultRegion, or
+ * defaultRegion itself when the environment has only one region.
+ */
+export const alternateRegion = otherRegion ?? defaultRegion
 export const defaultImage = "blaxel/base-image:latest"
 
 /**

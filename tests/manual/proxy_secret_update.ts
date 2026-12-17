@@ -7,7 +7,7 @@
  *
  * Run:
  *   cd @blaxel/core && npm run build && cd ../..
- *   BL_ENV=dev BL_REGION=eu-dub-1 npx tsx tests/manual/proxy_secret_update.ts
+ *   BL_ENV=dev BL_REGION=us-was-1 npx tsx tests/manual/proxy_secret_update.ts
  */
 
 import { SandboxInstance, type SandboxNetwork } from "@blaxel/core"

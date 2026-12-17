@@ -2,7 +2,7 @@ import { DriveInstance, SandboxDriveSetupError, SandboxInstance } from "@blaxel/
 import { afterAll, describe, expect, it } from 'vitest'
 import { availableRegions, defaultImage, defaultLabels, isSlowTestEnabled, uniqueName, waitForSandboxDeletion } from './helpers.js'
 
-const region = process.env.BL_DRIVE_REGION || (process.env.BL_ENV !== 'dev' ? 'us-was-1' : 'eu-dub-1') // Drives are only available in some regions
+const region = process.env.BL_DRIVE_REGION || 'us-was-1' // Drives are only available in some regions
 
 describe.runIf(isSlowTestEnabled("RUN_DRIVE_TESTS"))('Sandbox create with mountDrives', () => {
   const sandboxes: string[] = []
@@ -43,16 +43,20 @@ describe.runIf(isSlowTestEnabled("RUN_DRIVE_TESTS"))('Sandbox create with mountD
     })
     expect(reused.metadata.name).toBe(first.metadata.name)
 
-    // A drive in another region is rejected; the sandbox stays.
-    const otherRegion = await SandboxInstance.create({ ...config(), region: availableRegions.find((r) => r !== region) }, {
-      mountDrives: [{ driveName, mountPath: '/mnt/data' }],
-    }).catch((error: unknown) => error)
-    expect(otherRegion).toBeInstanceOf(SandboxDriveSetupError)
-    const { sandbox, driveNames } = otherRegion as SandboxDriveSetupError
-    const name = sandbox?.metadata.name ?? ''
-    if (name) sandboxes.push(name)
-    expect(driveNames).toEqual([driveName])
-    expect((await SandboxInstance.get(name)).status).not.toBe('TERMINATED')
+    // A drive in another region is rejected; the sandbox stays. Skipped where
+    // the environment has a single region (dev).
+    const mismatchRegion = availableRegions.find((r) => r !== region)
+    if (mismatchRegion) {
+      const otherRegion = await SandboxInstance.create({ ...config(), region: mismatchRegion }, {
+        mountDrives: [{ driveName, mountPath: '/mnt/data' }],
+      }).catch((error: unknown) => error)
+      expect(otherRegion).toBeInstanceOf(SandboxDriveSetupError)
+      const { sandbox, driveNames } = otherRegion as SandboxDriveSetupError
+      const name = sandbox?.metadata.name ?? ''
+      if (name) sandboxes.push(name)
+      expect(driveNames).toEqual([driveName])
+      expect((await SandboxInstance.get(name)).status).not.toBe('TERMINATED')
+    }
   }, 55000)
 
   it('rejects a missing drive without creating it', async () => {

@@ -1,6 +1,6 @@
 import { SandboxInstance, VolumeInstance, CodeInterpreter } from "@blaxel/core"
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { alternateRegion, defaultImage, defaultLabels, defaultRegion, env, isSlowTestEnabled, uniqueName, waitForSandboxDeletion, waitForVolumeDeletion } from './helpers.js'
+import { alternateRegion, defaultImage, defaultLabels, defaultRegion, env, hasAlternateRegion, isSlowTestEnabled, uniqueName, waitForSandboxDeletion, waitForVolumeDeletion } from './helpers.js'
 
 const backendDefaultRegion = env === "dev" ? "us-was-1" : "us-pdx-1"
 const describeWhenRegionUnset = process.env.BL_REGION ? describe.skip : describe
@@ -95,7 +95,7 @@ describeWhenRegionUnset('BL_REGION Environment Variable Auto-Fill', () => {
       expect(sandbox.spec.region).toBe(testRegion)
     })
 
-    it('explicit region takes precedence over BL_REGION', async () => {
+    it.runIf(hasAlternateRegion)('explicit region takes precedence over BL_REGION', async () => {
       process.env.BL_REGION = alternateRegion
       const explicitRegion = defaultRegion
 
@@ -159,7 +159,7 @@ describeWhenRegionUnset('BL_REGION Environment Variable Auto-Fill', () => {
       expect(interpreter.spec.region).toBe(testRegion)
     })
 
-    it('explicit region takes precedence over BL_REGION in CodeInterpreter', async () => {
+    it.runIf(hasAlternateRegion)('explicit region takes precedence over BL_REGION in CodeInterpreter', async () => {
       process.env.BL_REGION = alternateRegion
       const explicitRegion = defaultRegion
 
@@ -208,7 +208,7 @@ describeWhenRegionUnset('BL_REGION Environment Variable Auto-Fill', () => {
       expect(volume.spec.region).toBe(testRegion)
     })
 
-    it('explicit region takes precedence over BL_REGION in volume', async () => {
+    it.runIf(hasAlternateRegion)('explicit region takes precedence over BL_REGION in volume', async () => {
       process.env.BL_REGION = alternateRegion
       const explicitRegion = defaultRegion
 
@@ -316,7 +316,7 @@ describeWhenRegionUnset('BL_REGION Environment Variable Auto-Fill', () => {
   })
 
   describe('BL_REGION changes during runtime', () => {
-    it('respects BL_REGION changes between create calls', async () => {
+    it.runIf(hasAlternateRegion)('respects BL_REGION changes between create calls', async () => {
       // Create first resource with region1
       const region1 = defaultRegion
       process.env.BL_REGION = region1

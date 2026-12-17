@@ -27,7 +27,7 @@ const LOCAL_IMAGE =
   process.env.LOCAL_SANDBOX_IMAGE ?? "sandbox-local"
 
 const BLAXEL_IMAGE = "blaxel/base-image:latest"
-const BLAXEL_REGION = process.env.BL_ENV === "dev" ? "eu-dub-1" : "us-was-1"
+const BLAXEL_REGION = "us-was-1"
 
 function uniqueName(prefix: string): string {
   return `${prefix}-${uuidv4().replace(/-/g, "").substring(0, 8)}`

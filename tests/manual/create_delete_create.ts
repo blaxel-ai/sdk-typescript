@@ -13,7 +13,7 @@
  *   tsx tests/manual/create_delete_create.ts                # 10 racers x 3 rounds (reproduces the 409 on prod)
  *   PARALLEL=1 tsx tests/manual/create_delete_create.ts     # single create during the delete (no 409 on prod)
  *   tsx tests/manual/create_delete_create.ts --plain        # plain create instead of createIfNotExists
- *   BL_ENV=dev BL_REGION=eu-dub-1 tsx tests/manual/create_delete_create.ts
+ *   BL_ENV=dev BL_REGION=us-was-1 tsx tests/manual/create_delete_create.ts
  *
  * ROUNDS repeats the delete + recreate cycle on the same name. With PARALLEL>1
  * the first creation is also done by PARALLEL concurrent racers on the fresh
