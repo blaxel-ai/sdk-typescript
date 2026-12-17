@@ -336,9 +336,10 @@ describe("HTTP/2 response bodies apply backpressure", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
     const addr = server.address();
     if (addr === null || typeof addr === "string") throw new Error("server failed to bind");
+    let session: http2.ClientHttp2Session | undefined;
     try {
       // Default 64 KB windows: only flow control can hold the sender back.
-      const session = track(await connectClient(`https://127.0.0.1:${addr.port}`));
+      session = await connectClient(`https://127.0.0.1:${addr.port}`);
       const res = await createH2Fetch(session)(new Request(`https://127.0.0.1:${addr.port}/slow`));
       const reader = res.body!.getReader();
       const first = await reader.read();
@@ -354,6 +355,8 @@ describe("HTTP/2 response bodies apply backpressure", () => {
       }
       expect(total).toBe(size);
     } finally {
+      // Node 22's server.close() waits for open sessions: end the client's first.
+      session?.destroy();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
