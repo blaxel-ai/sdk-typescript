@@ -3,7 +3,9 @@ import { SandboxInstance } from "@blaxel/core"
 import { uniqueName, defaultImage, defaultLabels, defaultRegion, sleep } from './helpers.js'
 import { fileURLToPath } from 'url'
 import { dirname, join } from 'path'
-import { stat, readFile } from 'fs/promises'
+import { stat, readFile, mkdtemp, writeFile, rm } from 'fs/promises'
+import { tmpdir } from 'os'
+import { createHash } from 'crypto'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = dirname(__filename)
@@ -89,6 +91,28 @@ describe('Sandbox Filesystem Operations', () => {
       const blob = await sandbox.fs.readBinary(remotePath)
       expect(blob instanceof Blob).toBe(true)
       expect(blob.size).toBeGreaterThan(0)
+    })
+
+    it('streams a local file above the multipart threshold from disk', async () => {
+      // 12 MiB + a tail: 3 multipart parts, the last one partial.
+      const size = 12 * 1024 * 1024 + 4321
+      const content = Buffer.alloc(size)
+      for (let i = 0; i < size; i++) content[i] = (i * 31) % 251
+      const dir = await mkdtemp(join(tmpdir(), 'bl-fs-large-'))
+      const localPath = join(dir, 'large.bin')
+      const remotePath = '/tmp/uploaded-large.bin'
+      try {
+        await writeFile(localPath, content)
+        await sandbox.fs.writeBinary(remotePath, localPath)
+
+        const blob = await sandbox.fs.readBinary(remotePath)
+        const uploaded = Buffer.from(await blob.arrayBuffer())
+        expect(uploaded.length).toBe(size)
+        expect(createHash('sha256').update(uploaded).digest('hex'))
+          .toBe(createHash('sha256').update(content).digest('hex'))
+      } finally {
+        await rm(dir, { recursive: true, force: true })
+      }
     })
 
     it('readBinary works on text files too', async () => {

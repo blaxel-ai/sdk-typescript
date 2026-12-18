@@ -683,6 +683,7 @@ function _h2Send(
         return;
       }
 
+      let paused = false;
       const readable = new ReadableStream<Uint8Array>({
         start(controller) {
           streamController = controller;
@@ -694,8 +695,18 @@ function _h2Send(
             cleanupActiveRequest();
             finish();
           };
+          // Backpressure: stop reading (and let HTTP/2 flow control stop the
+          // sender) once the reader is a buffer ahead, resume from pull().
+          // Only while someone reads the body: a body nobody locks must still
+          // drain to its end, or the stream, its session ref and its
+          // concurrency slot would be held for as long as the Response lives.
           req.on("data", (chunk: Buffer) => {
-            if (!streamClosed) controller.enqueue(new Uint8Array(chunk));
+            if (streamClosed) return;
+            controller.enqueue(new Uint8Array(chunk));
+            if (!paused && readable.locked && (controller.desiredSize ?? 1) <= 0) {
+              paused = true;
+              req.pause();
+            }
           });
           req.on("end", () => {
             finishStream(() => controller.close());
@@ -703,6 +714,11 @@ function _h2Send(
           req.on("error", (err) => {
             finishStream(() => controller.error(err));
           });
+        },
+        pull() {
+          if (!paused || streamClosed) return;
+          paused = false;
+          req.resume();
         },
         cancel() {
           req?.close();

@@ -8,8 +8,7 @@ on:
     types: [update-sdk-definitions]
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
   update-definitions:
@@ -17,15 +16,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        uses: actions/checkout@v4.2.2
         with:
           ref: main
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@735343b667d3e6f658f44d0eca948eb6282f2b76 # v2.0.2
+        uses: oven-sh/setup-bun@v2.0.2
 
       - name: Setup Node.js
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        uses: actions/setup-node@v4.4.0
         with:
           node-version: "22"
 
@@ -84,14 +83,26 @@ jobs:
             git status --short
           fi
 
+      # The org does not let the Actions token open pull requests, so the PR is
+      # opened as the blaxel-pr-bot app, like release-please.yml does.
+      - name: Create a GitHub App token
+        if: steps.diff.outputs.changed == 'true'
+        id: app-token
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ vars.PR_BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.PR_BOT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Create pull request
         if: steps.diff.outputs.changed == 'true'
-        uses: peter-evans/create-pull-request@271a8d0340265f705b14b6d32b9829c1cb33d45e # v7.0.8
+        uses: peter-evans/create-pull-request@v7.0.8
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
+          token: ${{ steps.app-token.outputs.token }}
           branch: automated/update-sdk-definitions
-          commit-message: "chore: update SDK definitions from upstream OpenAPI specs"
-          title: "chore: update SDK definitions from upstream OpenAPI specs"
+          commit-message: "feat(api): update SDK definitions from upstream OpenAPI specs"
+          title: "feat(api): update SDK definitions from upstream OpenAPI specs"
           body: |
             Automated PR to sync the generated SDK clients with the latest OpenAPI specs from:
             - [`blaxel-ai/sandbox`](https://github.com/blaxel-ai/sandbox) (sandbox client)

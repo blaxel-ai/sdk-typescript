@@ -319,6 +319,32 @@ describe('Sandbox CRUD Operations', () => {
       const deleted = await waitForSandboxDeletion(name)
       expect(deleted).toBe(true)
     })
+
+    // Create/delete cycles on one name; raise with SANDBOX_RECREATE_CYCLES to stress.
+    const recreateCycles = parseInt(process.env.SANDBOX_RECREATE_CYCLES || "10", 10)
+
+    it(`recreates a sandbox with the same name after delete (${recreateCycles} cycles)`, async () => {
+      const name = uniqueName("delete-recreate")
+      const marker = "/tmp/delete-recreate-marker.txt"
+      createdSandboxes.push(name)
+
+      for (let cycle = 1; cycle <= recreateCycles; cycle++) {
+        // A plain create (not createIfNotExists): from the second cycle on,
+        // the name must be free again once the previous sandbox is deleted.
+        const sandbox = await SandboxInstance.create({ name, region: defaultRegion, labels: defaultLabels })
+        expect(sandbox.metadata.name, `cycle ${cycle}`).toBe(name)
+
+        // Each cycle starts from scratch: the previous cycle's file must not leak
+        await expect(sandbox.fs.read(marker), `cycle ${cycle}`).rejects.toThrow()
+
+        await sandbox.fs.write(marker, `cycle-${cycle}`)
+        const result = await sandbox.process.exec({ command: `cat ${marker}`, waitForCompletion: true })
+        expect(result.logs, `cycle ${cycle}`).toBe(`cycle-${cycle}`)
+
+        await SandboxInstance.delete(name)
+        expect(await waitForSandboxDeletion(name), `cycle ${cycle}: deletion did not complete`).toBe(true)
+      }
+    })
   })
 
   describe('updateMetadata', () => {

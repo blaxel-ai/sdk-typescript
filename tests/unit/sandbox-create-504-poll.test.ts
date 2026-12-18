@@ -9,7 +9,7 @@ vi.mock("../../@blaxel/core/src/client/index.js", async (importOriginal) => {
 
 import { createSandbox, getSandbox } from "../../@blaxel/core/src/client/index.js";
 import { getBlaxelErrorCode, isBlaxelError } from "../../@blaxel/core/src/common/error-types.js";
-import { SandboxInstance } from "../../@blaxel/core/src/sandbox/sandbox.js";
+import { SandboxCreateError, SandboxInstance } from "../../@blaxel/core/src/sandbox/sandbox.js";
 
 const mockedCreate = vi.mocked(createSandbox);
 const mockedGet = vi.mocked(getSandbox);
@@ -33,6 +33,13 @@ const createdAgo = (secondsAgo: number) =>
 // named by the server when the request had no name, still DEPLOYING.
 const accepted = (name = "slow") =>
   ({ data: { metadata: { name }, spec: { runtime: {} }, status: "DEPLOYING" }, response: { status: 202 }, request: {} }) as never;
+
+// The 504 the create got, thrown as main throws every rejected create.
+const expectGatewayTimeout = (error: unknown) => {
+  expect(error).toBeInstanceOf(SandboxCreateError);
+  expect(error).toMatchObject({ status: 504 });
+  expect((error as SandboxCreateError).body).toBe(EDGE_504_BODY);
+};
 
 const created = (status: string) =>
   ({ data: { metadata: { name: "slow" }, spec: { runtime: {} }, status }, response: { status: 200 }, request: {} }) as never;
@@ -98,11 +105,10 @@ describe("SandboxInstance.create 504 gateway-timeout handling (ENG-3662)", () =>
     mockedCreate.mockResolvedValueOnce(edge504());
     mockedGet.mockResolvedValue(record("DEPLOYED", {}, createdAgo(3600)));
 
-    const pending = SandboxInstance.create({ name: "slow" });
-    const expectation = expect(pending).rejects.toBe(EDGE_504_BODY);
+    const pending = SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(500);
 
-    await expectation;
+    expectGatewayTimeout(await pending);
     expect(mockedGet).toHaveBeenCalledTimes(1);
   });
 
@@ -131,15 +137,13 @@ describe("SandboxInstance.create 504 gateway-timeout handling (ENG-3662)", () =>
     mockedCreate.mockResolvedValueOnce(edge504());
     mockedGet.mockRejectedValue({ code: 404 });
 
-    const pending = SandboxInstance.create({ name: "slow" });
     let settled = false;
-    pending.catch(() => {}).finally(() => { settled = true; });
-    const expectation = expect(pending).rejects.toBe(EDGE_504_BODY);
+    const pending = SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e).finally(() => { settled = true; });
     await vi.advanceTimersByTimeAsync(25_000);
     expect(settled).toBe(false);
     await vi.advanceTimersByTimeAsync(10_000);
 
-    await expectation;
+    expectGatewayTimeout(await pending);
   });
 
   it("stops when the sandbox goes away after it showed up", async () => {
@@ -149,11 +153,12 @@ describe("SandboxInstance.create 504 gateway-timeout handling (ENG-3662)", () =>
       .mockRejectedValueOnce({ code: 404 })
       .mockResolvedValue(record("DEPLOYED"));
 
-    const pending = SandboxInstance.create({ name: "slow" });
-    const expectation = expect(pending).rejects.toEqual({ code: 404 });
+    const pending = SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(1_500);
 
-    await expectation;
+    const error = await pending;
+    expect(error).toBeInstanceOf(SandboxCreateError);
+    expect(error).toMatchObject({ code: 404 });
     expect(mockedGet).toHaveBeenCalledTimes(2);
   });
 
@@ -161,24 +166,50 @@ describe("SandboxInstance.create 504 gateway-timeout handling (ENG-3662)", () =>
     mockedCreate.mockResolvedValueOnce(edge504());
     mockedGet.mockResolvedValueOnce(record("FAILED"));
 
-    const pending = SandboxInstance.create({ name: "slow" });
-    const expectation = expect(pending).rejects.toMatchObject({
-      code: "DEPLOYMENT_FAILED",
-      message: "Sandbox slow failed to deploy.",
-      status_code: 500,
-    });
+    const pending = SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(500);
+    const error = await pending;
 
-    await expectation;
+    expect(error).toBeInstanceOf(SandboxCreateError);
+    expect(error).toMatchObject({ code: "DEPLOYMENT_FAILED", status: 500, status_code: 500, sandbox_name: "slow" });
+    expect((error as Error).message).toBe("Sandbox slow failed to deploy.");
   });
 
-  it("rethrows non-504 create errors untouched without polling", async () => {
+  it("rethrows a transport failure while polling as it is", async () => {
+    mockedCreate.mockResolvedValueOnce(edge504());
+    const reset = Object.assign(new Error("socket hang up"), { code: "ECONNRESET" });
+    mockedGet.mockRejectedValueOnce(reset);
+
+    const pending = SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    expect(await pending).toBe(reset);
+  });
+
+  it("throws an API error from the status read as a SandboxCreateError", async () => {
+    mockedCreate.mockResolvedValueOnce(edge504());
+    const refused = { code: 500, message: "boom", status_code: 500 };
+    mockedGet.mockRejectedValueOnce(refused);
+
+    const pending = SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const error = await pending;
+
+    expect(error).toBeInstanceOf(SandboxCreateError);
+    expect(error).toMatchObject({ status: 500, message: "boom" });
+    expect((error as SandboxCreateError).body).toBe(refused);
+  });
+
+  it("rethrows non-504 create errors without polling", async () => {
     const conflict = { code: 409, message: "already exists" };
     mockedCreate.mockResolvedValueOnce(
       ({ error: conflict, response: { status: 409 }, request: {} }) as never,
     );
 
-    await expect(SandboxInstance.create({ name: "slow" })).rejects.toBe(conflict);
+    const error = await SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SandboxCreateError);
+    expect(error).toMatchObject({ code: 409, status: 409, message: "already exists (HTTP 409)" });
+    expect((error as SandboxCreateError).body).toBe(conflict);
     expect(mockedGet).not.toHaveBeenCalled();
   });
 });
@@ -230,8 +261,9 @@ describe("SandboxInstance.create 202 Accepted handling", () => {
     await vi.advanceTimersByTimeAsync(500);
 
     const err = await failure;
-    // The same typed body a create the API rejects outright is thrown with.
-    expect(err).toEqual({
+    // The same error a create the API rejects outright is thrown with.
+    expect(err).toBeInstanceOf(SandboxCreateError);
+    expect(err).toMatchObject({
       code: "DEPLOYMENT_FAILED",
       message: "Sandbox slow failed to deploy: Sandbox was not ready within 3m0s. Its resources were released; please try again.",
       status_code: 500,
@@ -262,11 +294,12 @@ describe("SandboxInstance.create 202 Accepted handling", () => {
     mockedCreate.mockResolvedValueOnce(accepted());
     mockedGet.mockRejectedValue({ code: 404 });
 
-    const pending = SandboxInstance.create({ name: "slow" });
-    const expectation = expect(pending).rejects.toEqual({ code: 404 });
+    const pending = SandboxInstance.create({ name: "slow" }).catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(500);
 
-    await expectation;
+    const error = await pending;
+    expect(error).toBeInstanceOf(SandboxCreateError);
+    expect(error).toMatchObject({ code: 404 });
     expect(mockedGet).toHaveBeenCalledTimes(1);
   });
 

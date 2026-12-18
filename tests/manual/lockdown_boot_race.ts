@@ -25,7 +25,7 @@
 // Env vars:
 //   NAME          sandbox name (default: lockdown-race-<random>)
 //   IMAGE         sandbox image (default blaxel/base-image:latest)
-//   REGION        region (default BL_REGION, or eu-dub-1 on dev / us-was-1 elsewhere)
+//   REGION        region (default BL_REGION, or us-was-1)
 //   ITERATIONS    create → probe → delete → re-create cycles (default 5)
 //   TARGET        external URL for the probes (default https://example.com)
 //   CONTROL       first run the direct probe in a sandbox WITHOUT lockdown, to
@@ -41,7 +41,7 @@ import { v4 as uuidv4 } from "uuid"
 
 const NAME = process.env.NAME || `lockdown-race-${uuidv4().replace(/-/g, "").substring(0, 8)}`
 const IMAGE = process.env.IMAGE || "blaxel/base-image:latest"
-const REGION = process.env.REGION || process.env.BL_REGION || (process.env.BL_ENV === "dev" ? "eu-dub-1" : "us-was-1")
+const REGION = process.env.REGION || process.env.BL_REGION || "us-was-1"
 const ITERATIONS = parseInt(process.env.ITERATIONS || "5", 10)
 const TARGET = new URL(process.env.TARGET || "https://example.com").href
 const CLEANUP = (process.env.CLEANUP ?? "true") === "true"

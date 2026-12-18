@@ -131,6 +131,9 @@ export function isTransientResetError(error: unknown): boolean {
   return false;
 }
 
+export const POLL_MAX_INTERVAL_MS = 30_000;
+export const ARCHIVE_POLL_MAX_INTERVAL_MS = 10_000;
+
 const DEFAULT_BASE_DELAY_MS = 200;
 const DEFAULT_MAX_DELAY_MS = 2000;
 
