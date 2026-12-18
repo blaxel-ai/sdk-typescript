@@ -6,8 +6,10 @@
  *
  *     [Snapshot] ---> Fork  ---> /workspace/refresh.sh (git pull) ---> agent works
  *
- * 1. Find the newest ready snapshot of the configuration (built by
- *    create-snapshot.ts, by name).
+ * 1. Take the newest snapshot ID of the configuration from the registry that
+ *    create-snapshot.ts writes. Never look a snapshot up by name: a name is
+ *    unique only among the snapshots of one sandbox, so anyone in the workspace
+ *    can reuse it, and the fork receives GIT_TOKEN.
  * 2. Fork it into a new sandbox. The fork gets its own ephemeral volume,
  *    restored from the snapshot, so the repos are already on /workspace.
  *    It runs with the memory the snapshot was built with.
@@ -25,10 +27,11 @@
  *   npx tsx tests/manual/devbox-snapshot/use-snapshot.ts
  *
  * Env vars:
- *   CONFIG     configuration (= snapshot name) to start from (default: devbox-kubernetes)
+ *   CONFIG     configuration to start from (default: devbox-kubernetes)
  *   FORKS      how many task sandboxes to start in parallel (default: 1)
  *   GIT_TOKEN  token for private repos (optional). Passed to refresh.sh only.
  *   KEEP=1     keep the sandboxes instead of deleting them, to look around
+ *   REGISTRY   path of the snapshot registry (default: ~/.blaxel/devbox-snapshots.json)
  */
 
 // Disable H2 to work around PM-2160 (h2 stream unref -> event loop exits mid-await).
@@ -36,10 +39,17 @@
 process.env.BL_DISABLE_H2 = process.env.BL_DISABLE_H2 ?? "1"
 
 import { SandboxInstance, Snapshot } from "@blaxel/core"
+import { existsSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { join } from "node:path"
 
+// Env values are checked before use, and quoted with JSON.stringify (which
+// escapes line breaks) when they appear in an error.
 const CONFIG = process.env.CONFIG || "devbox-kubernetes"
+if (!/^[a-z0-9-]+$/.test(CONFIG)) throw new Error(`CONFIG must be lowercase letters, digits and hyphens, got ${JSON.stringify(CONFIG)}`)
 const FORKS = parseInt(process.env.FORKS || "1", 10)
-if (!Number.isInteger(FORKS) || FORKS < 1) throw new Error(`FORKS must be a whole number >= 1, got "${process.env.FORKS}"`)
+if (!Number.isInteger(FORKS) || FORKS < 1) throw new Error(`FORKS must be a whole number >= 1, got ${JSON.stringify(process.env.FORKS)}`)
+const REGISTRY = process.env.REGISTRY || join(homedir(), ".blaxel", "devbox-snapshots.json")
 const KEEP = process.env.KEEP === "1"
 const WORKSPACE = "/workspace"
 
@@ -69,21 +79,26 @@ async function run(sandbox: SandboxInstance, command: string, env?: Record<strin
   return logs
 }
 
-/** 1. The newest ready snapshot of the configuration. */
+/** 1. The newest snapshot create-snapshot.ts registered for the configuration. */
 async function findSnapshot(config: string): Promise<Snapshot> {
-  const all = await (await Snapshot.list({ limit: 200 })).autoPagingToArray({ limit: 1000 })
-  const ready = all
-    .filter((s) => s.name === config && s.status === "ready")
-    .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-  if (ready.length === 0) {
-    throw new Error(`no ready snapshot named ${config}: run create-snapshot.ts first`)
+  const registry = existsSync(REGISTRY) ? (JSON.parse(readFileSync(REGISTRY, "utf8")) as Record<string, string[]>) : {}
+  const ids = registry[config] ?? []
+  if (ids.length === 0) {
+    throw new Error(`no snapshot registered for ${config} in ${REGISTRY}: run create-snapshot.ts first`)
   }
-  return ready[0]
+  const snapshot = await Snapshot.get(ids[ids.length - 1])
+  if (snapshot.status !== "ready") {
+    throw new Error(`snapshot ${snapshot.id} of ${config} is ${snapshot.status}, not ready`)
+  }
+  return snapshot
 }
 
 /** 2 to 5 for one task. */
 async function startTask(snapshot: Snapshot, index: number): Promise<void> {
   const name = uniqueName(`devbox-task-${index}`)
+  // Logs name the task by its number, not by its sandbox name.
+  const task = `task ${index}`
+
   const t0 = Date.now()
 
   // 2. Fork the snapshot into the task sandbox.
@@ -93,7 +108,7 @@ async function startTask(snapshot: Snapshot, index: number): Promise<void> {
   // deleted whatever fails next.
   try {
     const sandbox = await SandboxInstance.get(name)
-    log(`[${name}] forked from snapshot ${snapshot.id} in ${seconds(t0)}`)
+    log(`[${task}] forked from snapshot ${snapshot.id} in ${seconds(t0)}`)
 
     // The repos must already be on the fork's ephemeral volume: if this fails,
     // the volume was not restored and the fork would have to clone again.
@@ -101,28 +116,32 @@ async function startTask(snapshot: Snapshot, index: number): Promise<void> {
     // wait for the forked sandbox to answer.
     const firstStart = Date.now()
     await run(sandbox, `test -f ${WORKSPACE}/repos.txt && test -x ${WORKSPACE}/refresh.sh`)
-    log(`[${name}] first command answered in ${seconds(firstStart)}`)
+    log(`[${task}] first command answered in ${seconds(firstStart)}`)
 
     // 3. git pull, through the script the snapshot carries.
     const pullStart = Date.now()
     const env = process.env.GIT_TOKEN ? { GIT_TOKEN: process.env.GIT_TOKEN } : undefined
-    log(`[${name}] refreshing\n${await run(sandbox, `${WORKSPACE}/refresh.sh`, env)}`)
-    log(`[${name}] git pull took ${seconds(pullStart)}`)
-    log(`[${name}] READY in ${seconds(t0)} (fork + first command + pull), compare with the OLD PATH line of create-snapshot.ts`)
+    log(`[${task}] refreshing\n${await run(sandbox, `${WORKSPACE}/refresh.sh`, env)}`)
+    log(`[${task}] git pull took ${seconds(pullStart)}`)
+    log(`[${task}] READY in ${seconds(t0)} (fork + first command + pull), compare with the OLD PATH line of create-snapshot.ts`)
 
     // 4. The agent would start working here. Show what it gets.
     const state = await run(
       sandbox,
       `cd ${WORKSPACE} && while read -r url branch dir; do echo "$dir: $(git -C "$dir" log -1 --format='%h %cr %s')"; done < repos.txt`,
     )
-    log(`[${name}] repos on ${WORKSPACE}:\n${state}`)
+    log(`[${task}] repos on ${WORKSPACE}:\n${state}`)
   } finally {
     // 5. The task is done: delete the sandbox, keep the snapshot.
     if (KEEP) {
-      log(`[${name}] kept (KEEP=1). Delete it with: bl delete sandbox ${name}`)
+      log(`[${task}] kept (KEEP=1): find it with \`bl get sandboxes\`, among the forks of snapshot ${snapshot.id}`)
     } else {
-      await SandboxInstance.delete(name).catch((e) => log(`failed to delete ${name}: ${(e as Error).message}`))
-      log(`[${name}] deleted`)
+      try {
+        await SandboxInstance.delete(name)
+        log(`[${task}] deleted`)
+      } catch (e) {
+        log(`[${task}] failed to delete its sandbox: ${(e as Error).message}`)
+      }
     }
   }
 }
@@ -132,7 +151,12 @@ async function main() {
   log(`using snapshot ${snapshot.id} (${CONFIG}, created ${snapshot.createdAt})`)
 
   // One snapshot, many forks: each task gets its own sandbox and its own volume.
-  await Promise.all(Array.from({ length: FORKS }, (_, i) => startTask(snapshot, i + 1)))
+  // allSettled, not all: when one task fails, the others still finish and
+  // delete their sandboxes before the script exits.
+  const results = await Promise.allSettled(Array.from({ length: FORKS }, (_, i) => startTask(snapshot, i + 1)))
+  const failed = results.flatMap((r, i) => (r.status === "rejected" ? [{ task: i + 1, error: r.reason as unknown }] : []))
+  for (const f of failed) console.error(`[use-snapshot] [task ${f.task}] failed:`, f.error)
+  if (failed.length > 0) process.exit(1)
 }
 
 main().catch((e) => {

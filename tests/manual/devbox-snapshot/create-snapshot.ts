@@ -28,6 +28,12 @@
  *   builds a fresh snapshot, then deletes the older snapshots of the same config,
  *   so `git pull` in a fork only has a few days of commits to fetch.
  *
+ * Snapshot registry: the IDs of the snapshots this script builds are kept in a
+ * JSON file (`{ "<config>": ["<snapshot id>", ...] }`, oldest first). Both
+ * scripts trust only the IDs in it, never a snapshot name: a name is unique only
+ * among the snapshots of one sandbox, so anyone in the workspace can reuse it.
+ * In production, keep these IDs in your own database instead of a local file.
+ *
  * Requires: BL_WORKSPACE, BL_API_KEY (or a `bl login` config), and the mk3.1
  * generation on the workspace (snapshots and ephemeral volumes need it).
  *
@@ -40,6 +46,7 @@
  *   GIT_TOKEN  token for private repos (optional). It is passed to the clone
  *              process only, and is never written into the snapshot.
  *   BL_REGION  region of the builder sandbox; snapshots and forks stay in it
+ *   REGISTRY   path of the snapshot registry (default: ~/.blaxel/devbox-snapshots.json)
  */
 
 // Disable H2 to work around PM-2160 (h2 stream unref -> event loop exits mid-await).
@@ -47,6 +54,9 @@
 process.env.BL_DISABLE_H2 = process.env.BL_DISABLE_H2 ?? "1"
 
 import { SandboxInstance, Snapshot } from "@blaxel/core"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { dirname, join } from "node:path"
 
 // ---------------------------------------------------------------------------
 // Configurations: each one is a set of repos that tasks need together, and
@@ -62,7 +72,7 @@ type Repo = {
 }
 
 type DevboxConfig = {
-  /** Also the snapshot name: use-snapshot.ts finds the snapshot by it. */
+  /** Also the snapshot name, and the registry key use-snapshot.ts looks the snapshot ID up by. */
   name: string
   repos: Repo[]
   /** Size of the ephemeral volume holding the clones. Leave room for build outputs. */
@@ -101,6 +111,26 @@ const CONFIGS: DevboxConfig[] = [
 const IMAGE = "blaxel/base-image:latest"
 const WORKSPACE = "/workspace"
 const LABELS = { env: "manual-test", "created-by": "devbox-snapshot" }
+const REGISTRY = process.env.REGISTRY || join(homedir(), ".blaxel", "devbox-snapshots.json")
+
+type Registry = Record<string, string[]>
+
+function readRegistry(): Registry {
+  return existsSync(REGISTRY) ? (JSON.parse(readFileSync(REGISTRY, "utf8")) as Registry) : {}
+}
+
+/**
+ * Apply a change to one configuration's list of IDs. The file is read again
+ * just before the write, so two configurations built in parallel keep each
+ * other's entries. (Two runs of the SAME configuration at once would still
+ * race: run one scheduler per configuration, or use a database.)
+ */
+function updateRegistry(config: string, change: (ids: string[]) => string[]) {
+  const registry = readRegistry()
+  registry[config] = change(registry[config] ?? [])
+  mkdirSync(dirname(REGISTRY), { recursive: true })
+  writeFileSync(REGISTRY, JSON.stringify(registry, null, 2) + "\n")
+}
 
 // ---------------------------------------------------------------------------
 // refresh.sh: the one script that both clones (here) and pulls (in the forks).
@@ -171,7 +201,7 @@ async function run(sandbox: SandboxInstance, command: string, env?: Record<strin
 
 async function buildSnapshot(config: DevboxConfig): Promise<void> {
   const builderName = uniqueName("devbox-builder")
-  log(`[${config.name}] creating builder sandbox ${builderName} (${config.memoryMb} MB RAM, ${config.volumeSizeMb} MB ephemeral volume)`)
+  log(`[${config.name}] creating the builder sandbox (${config.memoryMb} MB RAM, ${config.volumeSizeMb} MB ephemeral volume)`)
 
   // 1. The builder sandbox, with the ephemeral volume the repos are cloned onto.
   const createStart = Date.now()
@@ -212,44 +242,62 @@ async function buildSnapshot(config: DevboxConfig): Promise<void> {
     const created = await builder.snapshots.create(config.name)
     const snapshotId = created.id
     log(`[${config.name}] snapshot ${snapshotId} created, waiting for it to be ready`)
-    let ready: Snapshot
     for (let i = 0; ; i++) {
       const snapshot = await Snapshot.get(snapshotId)
-      if (snapshot.status === "ready") {
-        ready = snapshot
-        break
-      }
+      if (snapshot.status === "ready") break
       if (snapshot.status === "failed") throw new Error(`snapshot ${snapshotId} failed`)
       if (i > 2400) throw new Error(`snapshot ${snapshotId} still ${snapshot.status} after 20 min`)
       await sleep(500)
     }
     log(`[${config.name}] snapshot ${snapshotId} is ready (took ${((Date.now() - snapshotStart) / 1000).toFixed(1)} s)`)
 
-    // 6. Rotate: delete the older snapshots of this config. Sandboxes already
-    //    forked from them keep running, a fork does not depend on its snapshot.
-    //    Only snapshots created BEFORE this one go: if two runs overlap, the
-    //    first to finish must not delete the newer snapshot of the other.
-    const all = await (await Snapshot.list({ limit: 200 })).autoPagingToArray({ limit: 1000 })
-    const isOlder = (s: Snapshot) => s.id !== snapshotId && String(s.createdAt) < String(ready.createdAt)
-    for (const old of all.filter((s) => s.name === config.name && isOlder(s))) {
-      await Snapshot.delete(old.id)
-      log(`[${config.name}] deleted older snapshot ${old.id}`)
+    // 6. Publish: add the new ID to the registry. use-snapshot.ts forks the
+    //    last ID of the list.
+    updateRegistry(config.name, (ids) => [...ids, snapshotId])
+
+    // 7. Rotate: delete the snapshots this script registered for the config
+    //    before this one. Snapshots it did not build are never touched.
+    //    Sandboxes already forked from them keep running: a fork does not
+    //    depend on its snapshot. An ID whose delete fails stays registered, so
+    //    the next run tries again.
+    const registered = readRegistry()[config.name] ?? []
+    const older = registered.slice(0, registered.indexOf(snapshotId))
+    const deleted = new Set<string>()
+    for (const id of older) {
+      try {
+        await Snapshot.delete(id)
+        deleted.add(id)
+        log(`[${config.name}] deleted older snapshot ${id}`)
+      } catch (e) {
+        log(`[${config.name}] could not delete older snapshot ${id}, will retry next run: ${(e as Error).message}`)
+      }
     }
+    updateRegistry(config.name, (ids) => ids.filter((id) => !deleted.has(id)))
   } finally {
-    // 7. The builder is not needed any more: the snapshot outlives it.
-    await SandboxInstance.delete(builderName).catch((e) => log(`failed to delete ${builderName}: ${(e as Error).message}`))
-    log(`[${config.name}] deleted builder sandbox ${builderName}`)
+    // 8. The builder is not needed any more: the snapshot outlives it.
+    try {
+      await SandboxInstance.delete(builderName)
+      log(`[${config.name}] deleted the builder sandbox`)
+    } catch (e) {
+      log(`[${config.name}] failed to delete the builder sandbox (label created-by=devbox-snapshot): ${(e as Error).message}`)
+    }
   }
 }
 
 async function main() {
   const only = process.env.CONFIG
   const configs = only ? CONFIGS.filter((c) => c.name === only) : CONFIGS
-  if (configs.length === 0) throw new Error(`no configuration named ${only}; known: ${CONFIGS.map((c) => c.name).join(", ")}`)
+  // JSON.stringify quotes the value and escapes any line break in it.
+  if (configs.length === 0) throw new Error(`no configuration named ${JSON.stringify(only)}; known: ${CONFIGS.map((c) => c.name).join(", ")}`)
 
-  // Configurations are independent: build them in parallel.
-  await Promise.all(configs.map(buildSnapshot))
-  log("done. Start a task sandbox with: npx tsx tests/manual/devbox-snapshot/use-snapshot.ts")
+  // Configurations are independent: build them in parallel. allSettled, not
+  // all: when one build fails, the others still run to the end, cleanup
+  // included, before the script exits.
+  const results = await Promise.allSettled(configs.map(buildSnapshot))
+  const failed = results.flatMap((r, i) => (r.status === "rejected" ? [{ config: configs[i].name, error: r.reason as unknown }] : []))
+  for (const f of failed) console.error(`[create-snapshot] [${f.config}] failed:`, f.error)
+  if (failed.length > 0) process.exit(1)
+  log(`done, registry: ${REGISTRY}. Start a task sandbox with: npx tsx tests/manual/devbox-snapshot/use-snapshot.ts`)
 }
 
 main().catch((e) => {
