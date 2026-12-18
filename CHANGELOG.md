@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.3.48](https://github.com/blaxel-ai/sdk-typescript/compare/v0.3.47...v0.3.48) (2026-12-18)
+
+
+### Features
+
+* **sandbox:** return whole process output past 64 KB and stream file reads ([#564](https://github.com/blaxel-ai/sdk-typescript/issues/564)) ([8f66f9b](https://github.com/blaxel-ai/sdk-typescript/commit/8f66f9b56dbb53c8ed09936840d9c4a18ea96228))
+
+
+### Bug Fixes
+
+* **core:** skip all intentional typed SDK errors in unhandled-exception telemetry ([#537](https://github.com/blaxel-ai/sdk-typescript/issues/537)) ([91dbf53](https://github.com/blaxel-ai/sdk-typescript/commit/91dbf53238f3d5d95d6d339a3747a60c7188488b))
+* **core:** stop masking model lookup failures as 'not found' ([#482](https://github.com/blaxel-ai/sdk-typescript/issues/482)) ([2f3682c](https://github.com/blaxel-ai/sdk-typescript/commit/2f3682cc1880332f6236b516a2e1dc7ba4585032))
+* **core:** stop reporting deterministic unsupported-body H2 fallback to Sentry ([#463](https://github.com/blaxel-ai/sdk-typescript/issues/463)) ([88fe773](https://github.com/blaxel-ai/sdk-typescript/commit/88fe773b89dc6652f5dc843f1d4169bac92beacf))
+* **h2:** cut and triage H2 "establish-failure" degradation (SDK-JS-5J) ([#493](https://github.com/blaxel-ai/sdk-typescript/issues/493)) ([b905616](https://github.com/blaxel-ai/sdk-typescript/commit/b905616b7de7c3b11d71d1ff57e1b853dd7a43a4))
+* **h2:** don't report speculative warm establish failures as Sentry degradations ([#490](https://github.com/blaxel-ai/sdk-typescript/issues/490)) ([8f7014b](https://github.com/blaxel-ai/sdk-typescript/commit/8f7014be22826d286f19263205c1cc923e9355a9))
+* **image:** load archiver lazily to avoid readable-stream/passthrough crash on import ([#534](https://github.com/blaxel-ai/sdk-typescript/issues/534)) ([7949868](https://github.com/blaxel-ai/sdk-typescript/commit/794986830450c102e07fc316745e85d7f4d58d2b))
+* **sandbox:** accept port number/numeric-string shorthand in normalizePorts ([#532](https://github.com/blaxel-ai/sdk-typescript/issues/532)) ([1757406](https://github.com/blaxel-ai/sdk-typescript/commit/17574060296c1d4fcbab1215048b19587997e53b))
+* use streaming multipart upload for files &gt; 2 GiB in writeBinary ([#310](https://github.com/blaxel-ai/sdk-typescript/issues/310)) ([946afff](https://github.com/blaxel-ai/sdk-typescript/commit/946afff60d9ff121a7583c94bdb92dd7d3c268cd))
+
 ## [0.3.47](https://github.com/blaxel-ai/sdk-typescript/compare/v0.3.46...v0.3.47) (2026-12-16)
 
 
