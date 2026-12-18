@@ -20,6 +20,7 @@ describe("image build limit hint", () => {
     expect(buildLimitHint(429, "<html>")).toBe("");
     expect(buildLimitHint(400, JSON.stringify({ code: "QUOTA_EXCEEDED" }))).toBe("");
     expect(buildLimitHint(429, JSON.stringify({ code: "RATE_LIMIT_EXCEEDED" }))).toBe(" (rate limited: retry with backoff)");
+    expect(buildLimitHint(429, JSON.stringify({ code: "REGION_RATE_LIMIT_EXCEEDED" }))).toBe(" (rate limited: retry with backoff)");
   });
 
   it("reads the build-backlog 429 as retryable, not a quota, though it links the plan quotas page", () => {

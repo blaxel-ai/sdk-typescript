@@ -18,13 +18,24 @@ import { SandboxAction } from '../../../@blaxel/core/src/sandbox/action.js';
 class MockStream extends EventEmitter {
   public closed = false;
   public resumed = false;
+  public paused = false;
 
   close(): void {
     this.closed = true;
   }
 
+  // h2fetch pauses a response body while its reader is behind (backpressure).
+  pause(): void {
+    this.paused = true;
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
   resume(): void {
     this.resumed = true;
+    this.paused = false;
   }
 
   end(): void {

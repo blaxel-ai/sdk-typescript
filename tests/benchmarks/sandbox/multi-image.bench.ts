@@ -3,7 +3,7 @@ import { bench, describe } from "vitest"
 import { defaultLabels, uniqueName } from "./helpers.js"
 
 const env = process.env.BL_ENV || "prod"
-const defaultRegion = env === "dev" ? "eu-dub-1" : "us-pdx-1"
+const defaultRegion = env === "dev" ? "us-was-1" : "us-pdx-1"
 
 // Images to benchmark
 const images = [

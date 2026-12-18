@@ -11,11 +11,14 @@ import {
   type BlaxelSandboxApiErrorBody,
   type BlaxelSandboxCreationErrorCode,
   getBlaxelErrorCode,
+  getBlaxelErrorFeature,
   getBlaxelErrorMessage,
   getBlaxelErrorRequestId,
   getBlaxelErrorStatus,
+  getImage,
   getSandbox,
   isBlaxelError,
+  isFeatureNotEnabledError,
   ResponseError,
   SandboxCreateError,
   SandboxCreationTimeoutError,
@@ -68,6 +71,24 @@ async function thrownBody(text: string, status: number): Promise<unknown> {
 }
 
 describe("existing control-plane thrown values", () => {
+  it("distinguishes a missing image from a gateway 404", async () => {
+    const client = new SandboxAction({
+      metadata: { name: "test" }, spec: {}, forceUrl: "https://api.test", headers: {},
+    }).client;
+    const body: BlaxelApiErrorBody = {
+      code: 404, error: "Image not found", error_code: "RESOURCE_NOT_FOUND", retryable: false,
+    };
+    const err: unknown = await getImage({
+      client, path: { resourceType: "sandbox", imageName: "missing" },
+      fetch: () => Promise.resolve(Response.json(body, { status: 404 })),
+      throwOnError: true,
+    }).catch((error: unknown) => error);
+    expect(isBlaxelError(err)).toBe(true);
+    expect(getBlaxelErrorStatus(err)).toBe(404);
+    expect(getBlaxelErrorCode(err)).toBe("RESOURCE_NOT_FOUND");
+    expect(getBlaxelErrorCode(platform)).toBe("WORKLOAD_UNAVAILABLE");
+  });
+
   it.each([
     { body: generic, code: 404, status: 404, message: generic.error },
     { body: action, code: action.code, status: 409, message: action.message },
@@ -301,6 +322,70 @@ describe("safe inspection of unknown values", () => {
   });
 });
 
+describe("FEATURE_NOT_ENABLED", () => {
+  const message = "Sandbox snapshot/fork feature is not enabled for this workspace";
+  const v0 = {
+    error: message, code: 403, error_code: "FEATURE_NOT_ENABLED", feature: "fork",
+    message, retryable: false, status: 403, origin: "platform",
+  };
+  const fork = { code: "FEATURE_NOT_ENABLED", feature: "fork", message, status_code: 403 };
+
+  it("reads the generic /v0 body the client throws, with error_code as the code", async () => {
+    const err = await thrownBody(JSON.stringify(v0), 403);
+    expect(err).toEqual(v0);
+    expect(isBlaxelError(err)).toBe(true);
+    expect(isFeatureNotEnabledError(err)).toBe(true);
+    expect(isFeatureNotEnabledError(err, "fork")).toBe(true);
+    expect(isFeatureNotEnabledError(err, "drives")).toBe(false);
+    expect(getBlaxelErrorFeature(err)).toBe("fork");
+    expect(getBlaxelErrorCode(err)).toBe("FEATURE_NOT_ENABLED");
+    expect(getBlaxelErrorStatus(err)).toBe(403);
+  });
+
+  it("reads the fork body", async () => {
+    const err = await thrownBody(JSON.stringify(fork), 403);
+    expect(isFeatureNotEnabledError(err, "fork")).toBe(true);
+    expect(getBlaxelErrorFeature(err)).toBe("fork");
+    expect(getBlaxelErrorCode(err)).toBe("FEATURE_NOT_ENABLED");
+  });
+
+  it("reads the header and the body of a ResponseError", () => {
+    const response = new Response(null, { status: 403, headers: { "x-blaxel-error-code": "FEATURE_NOT_ENABLED" } });
+    const withBody = new ResponseError(response, undefined, { error: message, feature: "drives" });
+    expect(isFeatureNotEnabledError(withBody, "drives")).toBe(true);
+    expect(getBlaxelErrorFeature(withBody)).toBe("drives");
+    const headerOnly = new ResponseError(response, undefined, undefined);
+    expect(isFeatureNotEnabledError(headerOnly)).toBe(true);
+    expect(isFeatureNotEnabledError(headerOnly, "fork")).toBe(false);
+    expect(getBlaxelErrorFeature(headerOnly)).toBeUndefined();
+  });
+
+  it.each([
+    { error: "user has no role in workspace", code: 403, error_code: "WORKSPACE_ACCESS_DENIED" },
+    { code: "UNAUTHORIZED", message: "denied", status_code: 403 },
+    { code: 403, error: message },
+    { code: "FORK_FAILED", message: "boom", status_code: 500, feature: "fork" },
+    new Error(message), message, undefined, null, {},
+  ])("is false for %s", (err) => {
+    expect(isFeatureNotEnabledError(err)).toBe(false);
+    expect(getBlaxelErrorFeature(err)).toBeUndefined();
+  });
+
+  it("never throws for hostile values", () => {
+    const hostile = new Proxy({}, { get() { throw new Error("getter failed"); } });
+    const badHeaders = { response: { headers: { get() { throw new Error("header failed"); } } } };
+    for (const err of [hostile, badHeaders]) {
+      expect(isFeatureNotEnabledError(err)).toBe(false);
+      expect(getBlaxelErrorFeature(err)).toBeUndefined();
+    }
+  });
+
+  it("lists the code in the known code types", () => {
+    expectTypeOf<"FEATURE_NOT_ENABLED">().toMatchTypeOf<BlaxelControlPlaneErrorCode>();
+    expectTypeOf<BlaxelControlPlaneErrorCode>().toMatchTypeOf<BlaxelErrorCode>();
+  });
+});
+
 describe("the registered error contract", () => {
   it("reads error_code before a numeric /v0 code", async () => {
     const body = {
@@ -334,6 +419,7 @@ describe("the registered error contract", () => {
   });
 
   it("lists the limit and edge codes in the known code types", () => {
+    expectTypeOf<"RESOURCE_NOT_FOUND">().toMatchTypeOf<BlaxelControlPlaneErrorCode>();
     expectTypeOf<"REQUEST_BLOCKED">().toMatchTypeOf<BlaxelGatewayErrorCode>();
     expectTypeOf<"WORKSPACE_ACCESS_DENIED">().toMatchTypeOf<BlaxelAuthErrorCode>();
     expectTypeOf<"PLAN_LIMIT_REACHED">().toMatchTypeOf<BlaxelControlPlaneErrorCode>();

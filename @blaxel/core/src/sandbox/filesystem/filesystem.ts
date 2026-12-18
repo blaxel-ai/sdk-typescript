@@ -1,5 +1,5 @@
 import { Sandbox } from "../../client/types.gen.js";
-import { fs } from "../../common/node.js";
+import { crypto, fs } from "../../common/node.js";
 import { settings } from "../../common/settings.js";
 import { withUploadSlot } from "../../common/h2fetch.js";
 import { isTransientResetError, retryOnTransientReset } from "../../common/transient-retry.js";
@@ -16,6 +16,18 @@ import type { FilesystemReadTreeOptions } from "./types.js";
 const MULTIPART_THRESHOLD = 5 * 1024 * 1024; // 5MB
 const CHUNK_SIZE = 5 * 1024 * 1024; // 5MB per part
 const MAX_PARALLEL_UPLOADS = 3; // Maximum workers when the H2 upload cap is disabled
+const MAX_MULTIPART_PARTS = 10000; // The multipart API accepts part numbers 1-10000
+const CHUNK_ALIGNMENT = 1024 * 1024; // Grow parts in whole MiB for very large uploads
+
+/**
+ * Part size for a multipart upload of `size` bytes: 5 MiB, grown (in whole MiB)
+ * just enough that the upload fits in the API's 10,000 parts.
+ */
+export function multipartChunkSize(size: number): number {
+  const minimum = Math.ceil(size / MAX_MULTIPART_PARTS);
+  if (minimum <= CHUNK_SIZE) return CHUNK_SIZE;
+  return Math.ceil(minimum / CHUNK_ALIGNMENT) * CHUNK_ALIGNMENT;
+}
 
 // The transient-reset classifier and retry loop live in
 // common/transient-retry.ts, shared with the idempotent sandbox-op retry
@@ -178,8 +190,20 @@ export class SandboxFileSystem extends SandboxAction {
       if (!fs) {
         throw new Error("File path upload is only supported in Node.js environments");
       }
-      const buffer = fs.readFileSync(content);
-      fileBlob = new Blob([buffer]);
+      // Open once and take the size from the handle, so the upload decision
+      // and every byte range come from the same file even if the path is
+      // replaced meanwhile. Files over MULTIPART_THRESHOLD stream part by part
+      // from disk: reading them whole hits Node's 2 GiB Buffer limit.
+      const handle = await fs.promises.open(content, "r");
+      try {
+        const stat = await handle.stat();
+        if (stat.size > MULTIPART_THRESHOLD) {
+          return await this.uploadFileWithMultipart(path, content, handle, stat, "0644");
+        }
+        fileBlob = new Blob([await handle.readFile()]);
+      } finally {
+        await handle.close();
+      }
     } else {
       // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-unsafe-assignment
       const typeName = (content as any)?.constructor?.name ?? typeof content;
@@ -363,21 +387,111 @@ export class SandboxFileSystem extends SandboxAction {
   }
 
   /**
+   * Read a file, or a byte range of it, as a stream: bytes arrive as the
+   * sandbox sends them and the file is never held in memory whole. Works in
+   * Node.js and browsers. Opening the stream is retried on transient
+   * connection resets; a failure while reading surfaces as a stream error.
+   *
+   * @param path - Absolute path of the file.
+   * @param options - `offset`: first byte to read, default 0; `length`: most
+   * bytes to read, default to the end of the file; `signal` to cancel.
+   * @returns A ReadableStream of the bytes.
+   * @throws When the path does not exist or is a directory, or with
+   * ResponseError status 416 when `offset` is past the end of the file.
+   *
+   * @example
+   * ```typescript
+   * const stream = await sandbox.fs.readStream("/app/output.jsonl");
+   * const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+   * for (let r = await reader.read(); !r.done; r = await reader.read()) {
+   *   handle(r.value);
+   * }
+   * ```
+   */
+  async readStream(path: string, { offset, length, signal }: {
+    offset?: number; length?: number; signal?: AbortSignal;
+  } = {}): Promise<ReadableStream<Uint8Array>> {
+    if ((offset !== undefined && (!Number.isInteger(offset) || offset < 0))
+      || (length !== undefined && (!Number.isInteger(length) || length < 0))) {
+      throw new RangeError("offset and length must be non-negative integers");
+    }
+    if (length === 0) {
+      return new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+    }
+    path = this.formatPath(path);
+    const headers: Record<string, string> = { Accept: "application/octet-stream" };
+    if (offset !== undefined || length !== undefined) {
+      const start = offset ?? 0;
+      headers.Range = length === undefined ? `bytes=${start}-` : `bytes=${start}-${start + length - 1}`;
+    }
+    return retryOnTransientReset(async () => {
+      const { response, data, error } = await getFilesystemByPath(this.withClient({
+        path: { path },
+        baseUrl: this.url,
+        headers,
+        signal,
+        parseAs: "stream",
+      }));
+      this.handleResponseError(response, data, error);
+      if (isDirectoryListing(response)) {
+        await response.body?.cancel();
+        throw new Error(`Cannot stream ${path}: it is a directory, not a file`);
+      }
+      if (!response.body) {
+        return new ReadableStream<Uint8Array>({ start: (controller) => controller.close() });
+      }
+      if (headers.Range && response.status !== 206) {
+        return trimToRange(response.body, offset ?? 0, length);
+      }
+      return response.body;
+    });
+  }
+
+  /**
    * Copy a file from the sandbox to the local filesystem (Node.js only). The
-   * whole file is held in memory on the way.
+   * file is streamed to disk, never held in memory whole, and written to a
+   * temporary file next to the destination that replaces it only once the
+   * download is complete. A connection reset mid-transfer restarts the
+   * download. The destination is replaced, not written through: a symlink
+   * there is replaced by the file, and its directory must be writable.
    *
    * @param src - Absolute path of the file in the sandbox.
    * @param destinationPath - Local path to write to; an existing file is overwritten.
-   * @param options - `mode`: permissions of the local file. Defaults to `0o644`.
+   * @param options - `mode`: permissions of the local file. Defaults to the
+   * mode of the file it replaces, or `0o644` for a new file.
    */
-  async download(src: string, destinationPath: string, { mode = 0o644 }: { mode?: number } = {}): Promise<void> {
+  async download(src: string, destinationPath: string, { mode }: { mode?: number } = {}): Promise<void> {
     if (!fs) {
       throw new Error("File download to local filesystem is only supported in Node.js environments");
     }
-    const blob = await this.readBinary(src);
-    const arrayBuffer = await blob.arrayBuffer();
-    const buffer = Buffer.from(arrayBuffer);
-    fs.writeFileSync(destinationPath, buffer, { mode: mode ?? 0o644 });
+    await retryOnTransientReset(() => this.downloadOnce(src, destinationPath, mode));
+  }
+
+  private async downloadOnce(src: string, destinationPath: string, mode: number | undefined): Promise<void> {
+    const partial = `${destinationPath}.${crypto?.randomUUID() ?? Date.now()}.part`;
+    // Readable by its owner only until complete; the final mode is set last.
+    // Opened before the request, so a local failure never leaves one open.
+    const file = await fs!.promises.open(partial, "wx", 0o600);
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      reader = (await this.readStream(src)).getReader();
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        // write() may write less than asked: finish the chunk before the next.
+        for (let written = 0; written < chunk.value.length;) {
+          written += (await file.write(chunk.value, written)).bytesWritten;
+        }
+      }
+      const replaced = await fs!.promises.stat(destinationPath).catch(() => undefined);
+      await file.chmod(mode ?? (replaced ? replaced.mode & 0o7777 : 0o644));
+      await file.close();
+      await fs!.promises.rename(partial, destinationPath);
+    } catch (error) {
+      // Release the response stream: a failed write must not hold it open.
+      await reader?.cancel(error).catch(() => undefined);
+      await file.close().catch(() => undefined);
+      await fs!.promises.rm(partial, { force: true });
+      throw error;
+    }
   }
 
   /**
@@ -827,7 +941,78 @@ export class SandboxFileSystem extends SandboxAction {
     return data;
   }
 
+  /**
+   * Multipart upload of an open local file, read part by part. Never loads the
+   * whole file in memory. Each read must return its full range, and the file's
+   * size and modification times must not change before completion; otherwise
+   * the upload is aborted rather than publishing a mix of two file versions.
+   */
+  private async uploadFileWithMultipart(
+    path: string,
+    filePath: string,
+    handle: import("fs").promises.FileHandle,
+    stat: import("fs").Stats,
+    permissions: string = "0644",
+  ): Promise<SuccessResponse> {
+    const changed = () => new Error(`Failed to upload ${filePath}: the file changed during upload`);
+    const readRange = async (start: number, end: number): Promise<Buffer> => {
+      const length = end - start;
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, start);
+      if (bytesRead !== length) throw changed();
+      return buffer;
+    };
+    const hasher = crypto;
+    if (!hasher) {
+      throw new Error("File streaming upload is only supported in Node.js environments");
+    }
+    const digest = (buffer: Buffer) => hasher.createHash("sha256").update(buffer).digest("hex");
+    // Digest of each uploaded range, kept to settle an ambiguous metadata change.
+    const uploaded = new Map<number, string>();
+
+    return this.uploadPartsWithMultipart(path, stat.size, async (start, end) => {
+      const buffer = await readRange(start, end);
+      uploaded.set(start, digest(buffer));
+      return new Blob([buffer]);
+    }, permissions, async () => {
+      const now = await handle.stat();
+      if (now.size !== stat.size || now.mtimeMs !== stat.mtimeMs) throw changed();
+      if (now.ctimeMs === stat.ctimeMs) return;
+      // Only ctime moved: a rename or rotation (bytes intact) looks the same
+      // as a rewrite that restored mtime (bytes changed). Re-read the open
+      // file and compare each range with what was uploaded to tell them apart.
+      for (const [start, expected] of uploaded) {
+        const end = Math.min(start + multipartChunkSize(stat.size), stat.size);
+        if (digest(await readRange(start, end)) !== expected) throw changed();
+      }
+      // A write during the comparison (e.g. a last append) must not slip by.
+      const after = await handle.stat();
+      if (after.size !== now.size || after.mtimeMs !== now.mtimeMs || after.ctimeMs !== now.ctimeMs) {
+        throw changed();
+      }
+    });
+  }
+
   private async uploadWithMultipart(path: string, blob: Blob, permissions: string = "0644"): Promise<SuccessResponse> {
+    return this.uploadPartsWithMultipart(path, blob.size, (start, end) => blob.slice(start, end), permissions);
+  }
+
+  /**
+   * Upload `size` bytes as multipart parts. `readChunk(start, end)` returns the
+   * bytes of one part, read only when that part is about to upload, so at most
+   * one part per worker is held in memory.
+   */
+  private async uploadPartsWithMultipart(
+    path: string,
+    size: number,
+    readChunk: (start: number, end: number) => Blob | Promise<Blob>,
+    permissions: string = "0644",
+    beforeComplete?: () => Promise<void>,
+  ): Promise<SuccessResponse> {
+    // Sized so the upload never needs more parts than the API accepts.
+    const chunkSize = multipartChunkSize(size);
+    const numParts = Math.ceil(size / chunkSize);
+
     // Initiate multipart upload
 
     const initResponse = await this.initiateMultipartUpload(path, permissions);
@@ -839,8 +1024,6 @@ export class SandboxFileSystem extends SandboxAction {
     }
 
     try {
-      const size = blob.size;
-      const numParts = Math.ceil(size / CHUNK_SIZE);
       const parts: Array<MultipartPartInfo> = [];
 
       // Bound concurrent upload-part streams on the shared H2 connection so many
@@ -867,15 +1050,14 @@ export class SandboxFileSystem extends SandboxAction {
           const partNumber = nextPartNumber++;
           if (partNumber > numParts) return;
 
-          const start = (partNumber - 1) * CHUNK_SIZE;
-          const end = Math.min(start + CHUNK_SIZE, size);
-          const chunk = blob.slice(start, end);
-
-          // Slot acquired per-attempt inside the retry (see writeBinary): bounds
-          // concurrent part streams, not retry sequences; freed during backoff.
-          const doPart = () => this.uploadPart(uploadId, partNumber, chunk);
-          const partWithSlot = h2Domain ? () => withUploadSlot(h2Domain, doPart) : doPart;
+          const start = (partNumber - 1) * chunkSize;
+          const end = Math.min(start + chunkSize, size);
           try {
+            const chunk = await readChunk(start, end);
+            // Slot acquired per-attempt inside the retry (see writeBinary): bounds
+            // concurrent part streams, not retry sequences; freed during backoff.
+            const doPart = () => this.uploadPart(uploadId, partNumber, chunk);
+            const partWithSlot = h2Domain ? () => withUploadSlot(h2Domain, doPart) : doPart;
             parts.push(await retryOnTransient(partWithSlot));
           } catch (error) {
             if (!stopped) {
@@ -895,6 +1077,8 @@ export class SandboxFileSystem extends SandboxAction {
 
       parts.sort((a, b) => (a.partNumber ?? 0) - (b.partNumber ?? 0));
 
+      if (beforeComplete) await beforeComplete();
+
       // Complete the upload
 
       return await this.completeMultipartUpload(uploadId, parts);
@@ -910,4 +1094,66 @@ export class SandboxFileSystem extends SandboxAction {
       throw error;
     }
   }
+}
+
+/**
+ * A directory answers GET /filesystem with its JSON listing whatever the
+ * Accept header asks for, while a file download always carries
+ * Content-Disposition. Browsers cannot read that header (the sandbox does not
+ * expose it), so there the check is left to the sandbox, which rejects a
+ * download of a directory since sandbox#462.
+ */
+function isDirectoryListing(response: Response): boolean {
+  if ((globalThis as { window?: unknown }).window !== undefined) return false;
+  return response.status === 200
+    && !response.headers.get("content-disposition")
+    && (response.headers.get("content-type") ?? "").startsWith("application/json");
+}
+
+/**
+ * A sandbox answers a Range request with 206 and just those bytes. A server or
+ * proxy that ignores the header answers 200 with the whole file: skip to
+ * `offset` and stop after `length` bytes here, so a resumed read never
+ * appends the file again from its start.
+ */
+function trimToRange(body: ReadableStream<Uint8Array>, offset: number, length: number | undefined): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  let skip = offset;
+  let remaining = length;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      for (;;) {
+        if (remaining === 0) {
+          controller.close();
+          await reader.cancel();
+          return;
+        }
+        const { done, value } = await reader.read();
+        if (done) {
+          controller.close();
+          return;
+        }
+        let chunk = value;
+        if (skip > 0) {
+          if (chunk.length <= skip) {
+            skip -= chunk.length;
+            continue;
+          }
+          chunk = chunk.subarray(skip);
+          skip = 0;
+        }
+        if (remaining !== undefined) {
+          chunk = chunk.subarray(0, remaining);
+          remaining -= chunk.length;
+        }
+        if (chunk.length > 0) {
+          controller.enqueue(chunk);
+          return;
+        }
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
 }

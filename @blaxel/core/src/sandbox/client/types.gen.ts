@@ -71,6 +71,18 @@ export type ContentSearchResponse = {
     total: number;
 };
 
+export type CopyRequest = {
+    destination: string;
+    noOverwrite?: boolean;
+    source: string;
+};
+
+export type CopyResponse = {
+    destination: string;
+    message: string;
+    source: string;
+};
+
 export type Directory = {
     files: Array<File>;
     name: string;
@@ -151,6 +163,7 @@ export type DriveUnmountResponse = {
 };
 
 export type ErrorResponse = {
+    code?: string;
     error: string;
 };
 
@@ -430,7 +443,18 @@ export type ProcessRequest = {
     timeout?: number;
     waitForCompletion?: boolean;
     waitForPorts?: Array<number>;
+    /**
+     * Working directory of the command. Created with its missing parents when it does not exist, like `docker run -w`, as the user the command runs as. A path that exists but is not a directory, or that this user may not create, fails with 422.
+     */
     workingDir?: string;
+    /**
+     * Key the webhook is signed with (HMAC-SHA256, X-Blaxel-Signature header). At least 32 characters; required with callbackUrl. Never returned by the API.
+     */
+    callbackSecret?: string;
+    /**
+     * URL that receives a signed process.exited webhook when the process ends for good (not on auto-restart). Requires callbackSecret.
+     */
+    callbackUrl?: string;
 };
 
 export type ProcessResponse = {
@@ -558,11 +582,11 @@ export type TunnelConfigRequest = {
 
 export type UpgradeRequest = {
     /**
-     * Base URL for releases (useful for forks)
+     * Deprecated: custom binary sources are not accepted
      */
     baseUrl?: string;
     /**
-     * Version to upgrade to: "latest" (default), "develop", "main", or specific tag like "v1.0.0"
+     * Version to upgrade to: "latest" (default), "develop", "main", or a release tag like "v1.0.0"
      */
     version?: string;
 };
@@ -646,6 +670,37 @@ export type HandlerReloadResponse = {
 };
 
 export type ProcessUpgradeState = 'idle' | 'running' | 'completed' | 'failed';
+
+/**
+ * Body of the process.exited webhook, POSTed to the callbackUrl of POST /process when the process ends for good (not on auto-restart). Headers: X-Blaxel-Signature is sha256=<hex HMAC-SHA256 of the raw body, keyed with callbackSecret>, X-Blaxel-Timestamp is the send time in Unix seconds. Verify the signature on the raw body before parsing it.
+ */
+export type ProcessExitedEvent = {
+    type: 'process.exited';
+    /**
+     * Name of the sandbox the process ran in, when known
+     */
+    sandbox?: string;
+    pid: string;
+    name: string;
+    command: string;
+    exitCode: number;
+    /**
+     * Final status of the process
+     */
+    status: 'completed' | 'failed' | 'killed' | 'stopped';
+    /**
+     * Start time (RFC 3339)
+     */
+    startedAt: string;
+    /**
+     * End time (RFC 3339)
+     */
+    completedAt: string | null;
+    /**
+     * Send time in Unix seconds, same value as the X-Blaxel-Timestamp header
+     */
+    timestamp: number;
+};
 
 export type PostArchiveExportData = {
     /**
@@ -812,7 +867,7 @@ export type GetCodegenRerankingByPathErrors = {
      */
     422: ErrorResponse;
     /**
-     * Service unavailable - Relace not configured
+     * Service unavailable - code reranking is no longer offered by any provider
      */
     503: ErrorResponse;
 };
@@ -1026,6 +1081,42 @@ export type GetFilesystemContentSearchByPathResponses = {
 };
 
 export type GetFilesystemContentSearchByPathResponse = GetFilesystemContentSearchByPathResponses[keyof GetFilesystemContentSearchByPathResponses];
+
+export type PostFilesystemCopyData = {
+    /**
+     * Source, destination, and optional noOverwrite flag
+     */
+    body: CopyRequest;
+    path?: never;
+    query?: never;
+    url: '/filesystem-copy';
+};
+
+export type PostFilesystemCopyErrors = {
+    /**
+     * Bad request
+     */
+    400: ErrorResponse;
+    /**
+     * Destination exists (FILE_ALREADY_EXISTS)
+     */
+    409: ErrorResponse;
+    /**
+     * Copy failed
+     */
+    422: ErrorResponse;
+};
+
+export type PostFilesystemCopyError = PostFilesystemCopyErrors[keyof PostFilesystemCopyErrors];
+
+export type PostFilesystemCopyResponses = {
+    /**
+     * Files copied
+     */
+    200: CopyResponse;
+};
+
+export type PostFilesystemCopyResponse = PostFilesystemCopyResponses[keyof PostFilesystemCopyResponses];
 
 export type GetFilesystemFindByPathData = {
     body?: never;
@@ -2069,6 +2160,57 @@ export type GetProcessByIdentifierLogsResponses = {
 
 export type GetProcessByIdentifierLogsResponse = GetProcessByIdentifierLogsResponses[keyof GetProcessByIdentifierLogsResponses];
 
+export type GetProcessByIdentifierLogsRawData = {
+    body?: never;
+    path: {
+        /**
+         * Process identifier (PID or name)
+         */
+        identifier: string;
+    };
+    query?: {
+        /**
+         * Output stream: stdout (default) or stderr
+         */
+        stream?: 'stdout' | 'stderr';
+        /**
+         * Absolute offset of the first byte to return. Defaults to the first retained byte.
+         */
+        offset?: number;
+        /**
+         * Most bytes to return. Absent or 0: everything up to the current end of the output.
+         */
+        limit?: number;
+    };
+    url: '/process/{identifier}/logs/raw';
+};
+
+export type GetProcessByIdentifierLogsRawErrors = {
+    /**
+     * Invalid stream, offset or limit
+     */
+    400: ErrorResponse;
+    /**
+     * Process or its output not found
+     */
+    404: ErrorResponse;
+    /**
+     * Offset past the end of the output; X-Log-Size holds its size
+     */
+    416: ErrorResponse;
+};
+
+export type GetProcessByIdentifierLogsRawError = GetProcessByIdentifierLogsRawErrors[keyof GetProcessByIdentifierLogsRawErrors];
+
+export type GetProcessByIdentifierLogsRawResponses = {
+    /**
+     * Raw output bytes. Headers: X-Log-Offset (offset of the first byte returned), X-Log-Size (bytes the stream has produced), X-Log-Retained-Offset (first byte still held), X-Log-Truncated (true when the requested offset was no longer held), X-Process-Status (status when the range was read)
+     */
+    200: Blob | File;
+};
+
+export type GetProcessByIdentifierLogsRawResponse = GetProcessByIdentifierLogsRawResponses[keyof GetProcessByIdentifierLogsRawResponses];
+
 export type GetProcessByIdentifierLogsStreamData = {
     body?: never;
     headers?: {
@@ -2200,6 +2342,99 @@ export type PostProcessByIdentifierStdinResponses = {
 
 export type PostProcessByIdentifierStdinResponse = PostProcessByIdentifierStdinResponses[keyof PostProcessByIdentifierStdinResponses];
 
+export type GetProcessByIdentifierWaitData = {
+    body?: never;
+    path: {
+        /**
+         * Process identifier (PID or name)
+         */
+        identifier: string;
+    };
+    query?: {
+        /**
+         * Seconds to wait (default and max 119; larger values are capped)
+         */
+        timeout?: number;
+    };
+    url: '/process/{identifier}/wait';
+};
+
+export type GetProcessByIdentifierWaitErrors = {
+    /**
+     * Invalid timeout
+     */
+    400: ErrorResponse;
+    /**
+     * Process not found
+     */
+    404: ErrorResponse;
+};
+
+export type GetProcessByIdentifierWaitError = GetProcessByIdentifierWaitErrors[keyof GetProcessByIdentifierWaitErrors];
+
+export type GetProcessByIdentifierWaitResponses = {
+    /**
+     * Process information
+     */
+    200: ProcessResponse;
+};
+
+export type GetProcessByIdentifierWaitResponse = GetProcessByIdentifierWaitResponses[keyof GetProcessByIdentifierWaitResponses];
+
+export type PostResumeData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/resume';
+};
+
+export type PostResumeResponses = {
+    /**
+     * Sandbox is running
+     */
+    200: SuccessResponse;
+};
+
+export type PostResumeResponse = PostResumeResponses[keyof PostResumeResponses];
+
+export type PostStandbyData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Put the sandbox in standby even while keepAlive processes hold it awake: their holds are released for the standby and taken back once it resumes
+         */
+        force?: boolean;
+    };
+    url: '/standby';
+};
+
+export type PostStandbyErrors = {
+    /**
+     * The sandbox is held awake
+     */
+    409: ErrorResponse;
+    /**
+     * Standby is not supported in this environment
+     */
+    501: ErrorResponse;
+    /**
+     * The keep-awake state could not be read
+     */
+    503: ErrorResponse;
+};
+
+export type PostStandbyError = PostStandbyErrors[keyof PostStandbyErrors];
+
+export type PostStandbyResponses = {
+    /**
+     * Standby requested
+     */
+    202: SuccessResponse;
+};
+
+export type PostStandbyResponse = PostStandbyResponses[keyof PostStandbyResponses];
+
 export type PostUpgradeData = {
     /**
      * Upgrade options
@@ -2211,6 +2446,10 @@ export type PostUpgradeData = {
 };
 
 export type PostUpgradeErrors = {
+    /**
+     * Invalid version or baseUrl
+     */
+    400: ErrorResponse;
     /**
      * Internal server error
      */
@@ -2238,7 +2477,7 @@ export type GetWatchFilesystemByPathData = {
     };
     query?: {
         /**
-         * Comma-separated substrings; events whose full path contains one are skipped
+         * Comma-separated substrings; events whose full path contains one are skipped, and matching directories are not watched at all
          */
         ignore?: string;
     };

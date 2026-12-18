@@ -6,12 +6,11 @@ import { tool } from "@langchain/core/tools"
 import { createReactAgent } from "@langchain/langgraph/prebuilt"
 import { z } from "zod"
 import { uniqueName, defaultImage, defaultLabels } from '../sandbox/helpers.js'
+import { integrationModel } from "./config.js"
 
 const prompt = `You are a helpful assistant that can execute commands in a sandbox environment.`
 
-const testModels = [
-  "sandbox-openai",
-]
+const testModels = [integrationModel]
 
 describe('LangGraph Integration', () => {
   const sandboxName = uniqueName("langchain-model-test")
@@ -59,7 +58,7 @@ describe('LangGraph Integration', () => {
         }
       )
 
-      const model = await blModel("sandbox-openai")
+      const model = await blModel(integrationModel)
       const remoteTools = await blTools([`sandbox/${sandboxName}`])
 
       expect(remoteTools.length).toBeGreaterThan(0)

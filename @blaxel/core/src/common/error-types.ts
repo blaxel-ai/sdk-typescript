@@ -17,6 +17,8 @@ export type BlaxelGatewayErrorCode =
   | "WORKLOAD_UNAVAILABLE"
   /** The workload failed and will not serve. */
   | "WORKLOAD_FAILED"
+  /** 410: the workload was deleted; create a new one. */
+  | "WORKLOAD_DELETED"
   /** Retryable: routing is briefly unavailable. */
   | "ROUTING_UNAVAILABLE"
   /** 401: no credentials were sent. */
@@ -130,6 +132,8 @@ export type BlaxelSandboxCreationErrorCode =
  * the `X-Blaxel-Error-Code` header.
  */
 export type BlaxelControlPlaneErrorCode =
+  | "RESOURCE_NOT_FOUND"
+  | "DRIVE_ACCESS_TOKEN_REQUIRED"
   // Limits. Not retryable: the same request is refused until usage drops or
   // the limit is raised.
   | "REQUEST_EXCEEDS_LIMIT"
@@ -139,7 +143,9 @@ export type BlaxelControlPlaneErrorCode =
   | "ONLY_ONE_ALLOWED"
   // Limits that clear on their own: retryable.
   | "JOB_CAPACITY_EXCEEDED"
-  | "BUILD_QUEUE_FULL";
+  | "REGION_RATE_LIMIT_EXCEEDED"
+  | "BUILD_QUEUE_FULL"
+  | "FEATURE_NOT_ENABLED";
 
 /** Known backend codes, including the reserved POLICY_VIOLATION code. */
 export type BlaxelErrorCode =
@@ -157,6 +163,10 @@ export type BlaxelApiErrorBody = {
   error: string;
   /** HTTP status code (a number, not a string code). */
   code: number;
+  /** Registered code on enriched /v0 responses. Older responses omit it. */
+  error_code?: BlaxelErrorCode | (string & Record<never, never>);
+  retryable?: boolean;
+  request_id?: string;
 };
 
 /** Control-plane error body of sandbox creation and fork. */
@@ -375,6 +385,31 @@ export function getBlaxelErrorMessage(err: unknown): string | undefined {
     if (typeof message === "string" && message.length > 0) return message;
   }
   return undefined;
+}
+
+const readString = (value: unknown, key: string): string | undefined => {
+  const field = readProperty(value, key);
+  return typeof field === "string" && field.length > 0 ? field : undefined;
+};
+
+const namesFeatureNotEnabled = (body: unknown): boolean =>
+  readString(body, "code") === "FEATURE_NOT_ENABLED" ||
+  readString(body, "error_code") === "FEATURE_NOT_ENABLED";
+
+export function getBlaxelErrorFeature(err: unknown): string | undefined {
+  const byHeader = readHeader(err, "x-blaxel-error-code") === "FEATURE_NOT_ENABLED";
+  for (const candidate of errorCandidates(err)) {
+    if (!byHeader && !namesFeatureNotEnabled(candidate)) continue;
+    const feature = readString(candidate, "feature");
+    if (feature !== undefined) return feature;
+  }
+  return undefined;
+}
+
+export function isFeatureNotEnabledError(err: unknown, feature?: string): boolean {
+  const named = errorCandidates(err).some(namesFeatureNotEnabled) ||
+    readHeader(err, "x-blaxel-error-code") === "FEATURE_NOT_ENABLED";
+  return named && (feature === undefined || getBlaxelErrorFeature(err) === feature);
 }
 
 /**

@@ -2,10 +2,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { blModel, blTools } from "@blaxel/llamaindex"
 import { SandboxInstance } from "@blaxel/core"
 import { uniqueName, defaultImage, defaultLabels } from '../sandbox/helpers.js'
+import { integrationModel } from "./config.js"
 
-const testModels = [
-  "sandbox-openai",
-]
+const testModels = [integrationModel]
 
 describe('LlamaIndex Integration', () => {
   const sandboxName = uniqueName("llamaindex-model-test")

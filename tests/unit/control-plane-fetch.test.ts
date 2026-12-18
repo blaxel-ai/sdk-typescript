@@ -130,6 +130,9 @@ describe("control-plane H2 routing predicate", () => {
  * hand.
  */
 class MockStream extends EventEmitter {
+  // h2fetch pauses a response body while its reader is behind (backpressure).
+  pause(): void {}
+  resume(): void {}
   public closed = false;
   close(): void {
     this.closed = true;
@@ -170,14 +173,16 @@ const tick = () => new Promise<void>((r) => setImmediate(r));
 // pure predicate) so the routing wiring — env/config gating, the fallback, and
 // the pooled send — is covered, not just shouldUseControlPlaneH2 in isolation.
 //
-// NB: on this runner (undici 6) nativeFetchSupportsH2 is false, so a qualifying
-// Blaxel HTTPS request engages the wrapper without needing forceControlPlaneH2.
+// NB: on undici >= 7 (Node 24+) nativeFetchSupportsH2 is true and native fetch
+// is used instead of the wrapper, so the tests that drive the pooled path set
+// forceControlPlaneH2 to engage it on every runtime.
 describe("controlPlaneFetch routing (end to end)", () => {
   afterEach(() => {
     h2Pool.closeAll();
     vi.restoreAllMocks();
     delete settings.config.disableH2;
     delete settings.config.disableControlPlaneH2;
+    delete settings.config.forceControlPlaneH2;
     delete (settings.config as Record<string, unknown>).proxy;
   });
 
@@ -236,6 +241,7 @@ describe("controlPlaneFetch routing (end to end)", () => {
   });
 
   it("routes a qualifying Blaxel HTTPS request through the pooled H2 transport (no native fetch send)", async () => {
+    settings.config.forceControlPlaneH2 = true;
     const session = new MockSession();
     (h2Pool as unknown as { _establish: (d: string) => Promise<MockSession> })._establish =
       () => Promise.resolve(session);
@@ -262,6 +268,7 @@ describe("controlPlaneFetch routing (end to end)", () => {
   });
 
   it("reuses one pooled H2 fetch per host across calls (single established session)", async () => {
+    settings.config.forceControlPlaneH2 = true;
     const sessions: MockSession[] = [];
     (h2Pool as unknown as { _establish: (d: string) => Promise<MockSession> })._establish =
       () => {

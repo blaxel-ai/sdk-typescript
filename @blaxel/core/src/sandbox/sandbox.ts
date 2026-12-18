@@ -2,7 +2,7 @@ import type http2 from "http2";
 import { archiveSandbox, createSandbox, createSandboxSnapshot, deleteSandbox, deleteSandboxSnapshot, type Env, forkSandbox, getSandbox, getSandboxByExternalId, listSandboxes, listSandboxSnapshots, type ListSandboxesData, restoreSandboxSnapshot, type SandboxForkResponse, type SandboxLifecycle, type Sandbox as SandboxModel, type SandboxRestoreResponse, type SandboxSnapshot, unarchiveSandbox, updateSandbox } from "../client/index.js";
 import { logger } from "../common/logger.js";
 import { isEdgeBlock, registeredCode, requestIdFromHeaders, retryAfterSeconds, shouldRetrySignal } from "../common/error-signals.js";
-import { backoffDelayMs } from "../common/transient-retry.js";
+import { ARCHIVE_POLL_MAX_INTERVAL_MS, backoffDelayMs } from "../common/transient-retry.js";
 import { createPaginatedList } from "../common/pagination.js";
 import { settings } from "../common/settings.js";
 import { SandboxCodegen } from "./codegen/index.js";
@@ -79,7 +79,11 @@ export type SandboxArchiveOptions = {
   wait?: boolean;
   /** Give up after this many milliseconds. Defaults to 30 minutes. */
   maxWait?: number;
-  /** Milliseconds between two reads of the sandbox. Defaults to 2 seconds. */
+  /**
+   * Milliseconds between two reads of the sandbox until the operation starts.
+   * Defaults to 2 seconds. Later reads back off to at most 10 seconds (or
+   * `interval` if larger) plus a random jitter of up to one `interval`.
+   */
   interval?: number;
 };
 
@@ -222,7 +226,8 @@ export class SandboxCreateError extends Error {
     Object.defineProperty(this, "response", { value: response, enumerable: false });
     const own = this as unknown as Record<string, unknown>;
     for (const [key, value] of Object.entries(record)) {
-      if (!RESERVED_ERROR_KEYS.has(key) && value !== undefined) own[key] = value;
+      // Never shadow a member of the error or its prototypes (toString, valueOf...).
+      if (!RESERVED_ERROR_KEYS.has(key) && !(key in own) && value !== undefined) own[key] = value;
     }
     const set = (key: string, value: unknown) => {
       if (value !== undefined) own[key] = value;
@@ -303,6 +308,7 @@ const DEFAULT_RETRYABLE = new Map<string, boolean>([
   ["QUOTA_EXCEEDED", false],
   ["WORKSPACE_RATE_LIMIT_EXCEEDED", true],
   ["RATE_LIMIT_EXCEEDED", true],
+  ["REGION_RATE_LIMIT_EXCEEDED", true],
   ["AUTHENTICATION_UNAVAILABLE", true],
   ["AUTHENTICATION_FAILED", false],
   ["REQUEST_BLOCKED", false],
@@ -347,7 +353,9 @@ const EDGE_BLOCKED_MESSAGE =
 
 const RATE_LIMIT_REASONS: Record<string, string> = {
   WORKSPACE_RATE_LIMIT_EXCEEDED: "too many creations in flight in this workspace",
+  // The region's limit: RATE_LIMIT_EXCEEDED on older APIs, REGION_RATE_LIMIT_EXCEEDED since.
   RATE_LIMIT_EXCEEDED: "the region's creation rate limit was reached",
+  REGION_RATE_LIMIT_EXCEEDED: "the region's creation rate limit was reached",
 };
 
 // The error a rejected creation is thrown with: the API's error body, with a
@@ -1080,8 +1088,11 @@ export class SandboxInstance {
     // turns into a status change, but never past the wait the caller asked for.
     const entryDeadline = Date.now() + Math.min(ARCHIVE_ENTRY_MAX_WAIT_MS, maxWait);
     let started = false;
+    let attempt = 0;
     for (;;) {
-      await new Promise((resolve) => setTimeout(resolve, interval));
+      const remaining = Math.max(deadline - Date.now(), 0);
+      const delay = started ? backoffDelayMs(++attempt, interval, Math.max(interval, ARCHIVE_POLL_MAX_INTERVAL_MS)) : interval;
+      await new Promise((resolve) => setTimeout(resolve, Math.min(delay, remaining)));
       const instance = await SandboxInstance.get(sandboxName);
       const status = instance.status;
       if (status === target) {

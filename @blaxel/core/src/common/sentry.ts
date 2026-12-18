@@ -19,10 +19,29 @@ type SentryEvent = Record<string, unknown> & { event_id: string };
 
 export type H2DegradationReason = "establish-failure" | H2FallbackReason;
 
+/**
+ * Coarse, allowlisted cause of an `establish-failure`. Derived solely from a
+ * Node error `code` (and the SDK's own timeout sentinel) so no host address,
+ * raw error message, or other sensitive data ever reaches the event. Reported
+ * as a breakdown tag — never folded into the fingerprint — so every
+ * establish-failure stays one Sentry issue while the tag distribution shows
+ * whether failures are DNS, TLS, unreachable networks, timeouts, etc.
+ */
+export type H2EstablishFailureCategory =
+  | "timeout"
+  | "dns"
+  | "connection-refused"
+  | "unreachable"
+  | "reset"
+  | "tls"
+  | "http2"
+  | "other";
+
 type H2DegradationRollup = {
   count: number;
   domainTag: string;
   reason: H2DegradationReason;
+  category?: H2EstablishFailureCategory;
   timer: ReturnType<typeof setTimeout>;
 };
 
@@ -51,6 +70,51 @@ const SAFE_ERROR_NAMES = new Set([
   "TypeError",
   "URIError",
   "AggregateError",
+]);
+
+// Reasons that are NOT transport-health signals and must never be reported to
+// Sentry as a degradation. `unsupported-body` fires deterministically whenever
+// a request body cannot be buffered for manual H2 framing (FormData /
+// ReadableStream / Blob): the H2 session is healthy, the SDK just routes that
+// body over `globalThis.fetch` by design and the request still succeeds. It is
+// therefore an expected routing decision, not a degradation — and by far the
+// highest-volume fingerprint in this family — so emitting it as a warning to an
+// error tracker is pure noise. The local stats counter still tracks it (see
+// h2stats.ts) for internal metrics on how often unbufferable bodies occur.
+const NON_REPORTED_H2_DEGRADATION_REASONS = new Set<H2DegradationReason>([
+  "unsupported-body",
+]);
+
+/**
+ * The SDK's own typed error classes. These are not unhandled SDK faults: the
+ * SDK throws them on purpose to hand the caller a server response or an
+ * expected operational condition.
+ *
+ *   - `ResponseError` / `SandboxGatewayError`: an HTTP status the server
+ *     returned (404, 401, 403, 409, 429, 5xx, ...).
+ *   - `SandboxFileExistsError`: a no-overwrite copy found the destination
+ *     already present (HTTP 409 `FILE_ALREADY_EXISTS`).
+ *   - `SandboxDriveSetupError`: looking up, creating, or mounting a sandbox's
+ *     drives failed (wraps the underlying cause).
+ *   - `SandboxCreationTimeoutError`: a sandbox did not become ready in time.
+ *   - `CredentialsError`: credentials are missing or incomplete.
+ *
+ * Reporting these as "unhandled SDK exceptions" floods the SDK's error tracking
+ * with application-level and operational noise that says nothing about a defect
+ * in @blaxel/core (a genuine SDK bug still surfaces as a TypeError/RangeError/
+ * ReferenceError or a plain Error, none of which are listed here). Matched by
+ * `name` so this module stays decoupled from the error classes: importing them
+ * would form an import cycle (sentry -> action/sandbox/mount-drives -> ... ->
+ * sentry), and the names are string literals the classes set, so they survive
+ * minification.
+ */
+const INTENTIONAL_SDK_ERROR_NAMES = new Set([
+  "ResponseError",
+  "SandboxGatewayError",
+  "SandboxFileExistsError",
+  "SandboxDriveSetupError",
+  "SandboxCreationTimeoutError",
+  "CredentialsError",
 ]);
 
 const MAX_IN_FLIGHT_EVENTS = 20;
@@ -360,11 +424,44 @@ function domainToTag(domain: string): string | null {
   return domainTag;
 }
 
+/**
+ * Map an H2 session-establishment error to a coarse, allowlisted category.
+ * Reads only the Node error `code` against a fixed set (and the SDK's own
+ * timeout sentinel message), so no raw error text or host data escapes.
+ */
+export function classifyEstablishError(error: unknown): H2EstablishFailureCategory {
+  const details = error as { code?: unknown; message?: unknown } | null | undefined;
+  const code = typeof details?.code === "string" ? details.code : "";
+  const message = typeof details?.message === "string" ? details.message : "";
+
+  if (message === "H2 warm-up timed out" || code === "ETIMEDOUT") return "timeout";
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN" || code === "EAI_FAIL") return "dns";
+  if (code === "ECONNREFUSED") return "connection-refused";
+  if (code === "ENETUNREACH" || code === "EHOSTUNREACH" || code === "EADDRNOTAVAIL") {
+    return "unreachable";
+  }
+  if (code === "ECONNRESET" || code === "EPIPE") return "reset";
+  if (code.startsWith("ERR_TLS") || code.startsWith("ERR_SSL")) return "tls";
+  if (code.startsWith("ERR_HTTP2")) return "http2";
+  return "other";
+}
+
 function h2DegradationToSentryEvent(
   reason: H2DegradationReason,
   domainTag: string,
   count: number,
+  category?: H2EstablishFailureCategory,
 ): SentryEvent {
+  const tags: Record<string, string> = {
+    "blaxel.version": settings.version,
+    "blaxel.commit": settings.commit,
+    "blaxel.error_source": "h2-transport-degradation",
+    "blaxel.runtime": runtimeTag(),
+    reason,
+    domainTag,
+  };
+  if (category) tags.establishFailureCategory = category;
+
   return {
     event_id: generateEventId(),
     timestamp: Date.now() / 1000,
@@ -375,14 +472,7 @@ function h2DegradationToSentryEvent(
     message: `h2 transport degradation: ${reason}`,
     fingerprint: ["h2-degradation", reason, domainTag],
     user: sentryUser(),
-    tags: {
-      "blaxel.version": settings.version,
-      "blaxel.commit": settings.commit,
-      "blaxel.error_source": "h2-transport-degradation",
-      "blaxel.runtime": runtimeTag(),
-      reason,
-      domainTag,
-    },
+    tags,
     extra: { count },
   };
 }
@@ -446,7 +536,12 @@ function emitH2DegradationRollup(key: string): void {
 
   if (
     scheduleDelivery(
-      h2DegradationToSentryEvent(rollup.reason, rollup.domainTag, rollup.count),
+      h2DegradationToSentryEvent(
+        rollup.reason,
+        rollup.domainTag,
+        rollup.count,
+        rollup.category,
+      ),
     )
   ) {
     h2EventsEmitted++;
@@ -463,8 +558,10 @@ function flushH2DegradationRollups(): void {
 export function reportH2TransportDegradation(
   domain: string,
   reason: H2DegradationReason,
+  category?: H2EstablishFailureCategory,
 ): void {
   if (!sentryInitialized || !sentryConfig) return;
+  if (NON_REPORTED_H2_DEGRADATION_REASONS.has(reason)) return;
 
   try {
     if (h2EventsEmitted >= MAX_H2_EVENTS_PER_PROCESS) return;
@@ -475,7 +572,9 @@ export function reportH2TransportDegradation(
     const domainTag = domainToTag(normalizedDomain);
     if (!domainTag) return;
 
-    const key = `${reason}\0${domainTag}`;
+    // The category joins the rollup key (so each cause keeps an accurate count)
+    // but never the fingerprint, which stays `reason + domainTag`.
+    const key = `${reason}\0${category ?? ""}\0${domainTag}`;
     const existing = h2DegradationRollups.get(key);
     if (existing) {
       existing.count++;
@@ -497,6 +596,7 @@ export function reportH2TransportDegradation(
       count: 1,
       domainTag,
       reason,
+      category,
       timer,
     });
   } catch {
@@ -510,6 +610,11 @@ function captureException(error: Error): void {
   }
 
   try {
+    // An intentional SDK error (a surfaced HTTP response or expected
+    // operational condition) is not an unhandled SDK exception, so it never
+    // belongs here.
+    if (INTENTIONAL_SDK_ERROR_NAMES.has(error.name)) return;
+
     const ownedFrames = getOwnedFrames(error);
     if (ownedFrames.length === 0) return;
 
