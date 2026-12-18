@@ -77,6 +77,22 @@ describe("process output ranges", () => {
     expect(await new SandboxProcess(sandbox).logs("build", "stdout")).toBe("out");
   });
 
+  it("logs falls back to the snapshot endpoint for a process with no output file", async () => {
+    // The raw endpoint answers a JSON 404 for a process with no output file
+    // (one restored from an older state); /logs still serves it from memory.
+    serve((url) => url.pathname.endsWith("/logs/raw")
+      ? json({ error: "process output file is unavailable" }, 404)
+      : json({ stdout: "out", stderr: "err", logs: "outerr" }));
+    const p = new SandboxProcess(sandbox);
+    expect(await p.logs("build", "stdout")).toBe("out");
+    expect(await p.logs("build")).toBe("outerr");
+  });
+
+  it("logs still rejects an unknown process", async () => {
+    serve(() => json({ error: "process not found" }, 404));
+    await expect(new SandboxProcess(sandbox).logs("missing")).rejects.toMatchObject({ status: 404 });
+  });
+
   it("wait replaces truncated output with everything the sandbox holds", async () => {
     const full = "x".repeat(200_000);
     serve((url) => {
@@ -256,5 +272,35 @@ describe("filesystem streamed reads", () => {
     expect(nodeFs.readdirSync(dir)).toEqual(["out.bin"]);
     expect(nodeFs.readFileSync(destination, "utf8")).toBe("0123456789");
     nodeFs.rmSync(dir, { recursive: true });
+  });
+
+  it("download restarts after a connection reset mid-file", async () => {
+    const dir = nodeFs.mkdtempSync(nodePath.join(os.tmpdir(), "bl-download-"));
+    const destination = nodePath.join(dir, "out.bin");
+    let attempts = 0;
+    const fetch = serve(() => {
+      attempts++;
+      if (attempts > 1) return new Response(bytes, { headers: { "content-type": "application/octet-stream" } });
+      const reset = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(bytes.slice(0, 5));
+          controller.error(Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }));
+        },
+      });
+      return new Response(reset, { headers: { "content-type": "application/octet-stream" } });
+    });
+    await new SandboxFileSystem(sandbox, new SandboxProcess(sandbox)).download("/app/out.bin", destination);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(nodeFs.readFileSync(destination, "utf8")).toBe("0123456789");
+    expect(nodeFs.readdirSync(dir)).toEqual(["out.bin"]);
+    nodeFs.rmSync(dir, { recursive: true });
+  });
+
+  it("download sends no request when the local file cannot be created", async () => {
+    const fetch = serve(() => new Response(bytes, { headers: { "content-type": "application/octet-stream" } }));
+    const destination = nodePath.join(os.tmpdir(), "bl-no-such-dir", "nested", "out.bin");
+    await expect(new SandboxFileSystem(sandbox, new SandboxProcess(sandbox)).download("/app/out.bin", destination))
+      .rejects.toMatchObject({ code: "ENOENT" });
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

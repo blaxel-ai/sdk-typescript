@@ -697,10 +697,13 @@ function _h2Send(
           };
           // Backpressure: stop reading (and let HTTP/2 flow control stop the
           // sender) once the reader is a buffer ahead, resume from pull().
+          // Only while someone reads the body: a body nobody locks must still
+          // drain to its end, or the stream, its session ref and its
+          // concurrency slot would be held for as long as the Response lives.
           req.on("data", (chunk: Buffer) => {
             if (streamClosed) return;
             controller.enqueue(new Uint8Array(chunk));
-            if (!paused && (controller.desiredSize ?? 1) <= 0) {
+            if (!paused && readable.locked && (controller.desiredSize ?? 1) <= 0) {
               paused = true;
               req.pause();
             }

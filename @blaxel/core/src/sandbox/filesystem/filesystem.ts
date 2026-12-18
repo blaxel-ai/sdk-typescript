@@ -451,7 +451,9 @@ export class SandboxFileSystem extends SandboxAction {
    * Copy a file from the sandbox to the local filesystem (Node.js only). The
    * file is streamed to disk, never held in memory whole, and written to a
    * temporary file next to the destination that replaces it only once the
-   * download is complete.
+   * download is complete. A connection reset mid-transfer restarts the
+   * download. The destination is replaced, not written through: a symlink
+   * there is replaced by the file, and its directory must be writable.
    *
    * @param src - Absolute path of the file in the sandbox.
    * @param destinationPath - Local path to write to; an existing file is overwritten.
@@ -462,25 +464,32 @@ export class SandboxFileSystem extends SandboxAction {
     if (!fs) {
       throw new Error("File download to local filesystem is only supported in Node.js environments");
     }
-    const stream = await this.readStream(src);
+    await retryOnTransientReset(() => this.downloadOnce(src, destinationPath, mode));
+  }
+
+  private async downloadOnce(src: string, destinationPath: string, mode: number | undefined): Promise<void> {
     const partial = `${destinationPath}.${crypto?.randomUUID() ?? Date.now()}.part`;
     // Readable by its owner only until complete; the final mode is set last.
-    const file = await fs.promises.open(partial, "wx", 0o600);
+    // Opened before the request, so a local failure never leaves one open.
+    const file = await fs!.promises.open(partial, "wx", 0o600);
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
     try {
-      const reader = stream.getReader();
+      reader = (await this.readStream(src)).getReader();
       for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
         // write() may write less than asked: finish the chunk before the next.
         for (let written = 0; written < chunk.value.length;) {
           written += (await file.write(chunk.value, written)).bytesWritten;
         }
       }
-      const replaced = await fs.promises.stat(destinationPath).catch(() => undefined);
+      const replaced = await fs!.promises.stat(destinationPath).catch(() => undefined);
       await file.chmod(mode ?? (replaced ? replaced.mode & 0o7777 : 0o644));
       await file.close();
-      await fs.promises.rename(partial, destinationPath);
+      await fs!.promises.rename(partial, destinationPath);
     } catch (error) {
+      // Release the response stream: a failed write must not hold it open.
+      await reader?.cancel(error).catch(() => undefined);
       await file.close().catch(() => undefined);
-      await fs.promises.rm(partial, { force: true });
+      await fs!.promises.rm(partial, { force: true });
       throw error;
     }
   }

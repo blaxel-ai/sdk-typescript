@@ -644,13 +644,23 @@ export class SandboxProcess extends SandboxAction {
     if (type !== "all" && type !== "stdout" && type !== "stderr") {
       throw new Error("Unsupported log type");
     }
-    const stdout = type === "stderr" ? "" : await this.wholeOutput(identifier, "stdout");
-    const stderr = type === "stdout" ? "" : await this.wholeOutput(identifier, "stderr");
+    let stdout: string | undefined;
+    let stderr: string | undefined;
+    try {
+      stdout = type === "stderr" ? "" : await this.wholeOutput(identifier, "stdout");
+      stderr = type === "stdout" ? "" : await this.wholeOutput(identifier, "stderr");
+    } catch (error) {
+      // A JSON 404 from the raw endpoint: no output file for this process (one
+      // restored from an older state, or a deleted file). /logs still answers
+      // from memory, and says so itself when the process is unknown.
+      if (!(error instanceof ResponseError) || error.status !== 404) throw error;
+      stdout = stderr = undefined;
+    }
     if (stdout !== undefined && stderr !== undefined) {
       return stdout + stderr;
     }
 
-    // Sandbox older than GET /process/{identifier}/logs/raw.
+    // Sandbox older than GET /process/{identifier}/logs/raw, or no output file.
     const data = await retryOnTransientReset(async () => {
       const { response, data, error } = await getProcessByIdentifierLogs(this.withClient({
         path: { identifier },
@@ -704,7 +714,7 @@ export class SandboxProcess extends SandboxAction {
   } = {}): Promise<ProcessOutputRange> {
     const range = await this.readOutputRange(identifier, { stream, offset, limit, signal });
     if (!range) {
-      throw new Error("readOutput needs a newer sandbox API: this sandbox cannot serve process output ranges; update its image");
+      throw new Error("readOutput needs a newer sandbox API: this sandbox cannot serve process output ranges; update its image (a plain-text 404 can also come from a proxy in front of the sandbox)");
     }
     return range;
   }
