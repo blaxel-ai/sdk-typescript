@@ -888,6 +888,7 @@ export class SandboxInstance {
       'network' in sandbox ||
       'snapshotEnabled' in sandbox ||
       'labels' in sandbox ||
+      'externalId' in sandbox ||
       'extraArgs' in sandbox ||
       'terminationGracePeriodSeconds' in sandbox ||
       'standbyGracePeriodSeconds' in sandbox ||
@@ -1404,7 +1405,8 @@ export class SandboxInstance {
   }
 
   /**
-   * Create the sandbox, or return the one already holding this name.
+   * Create the sandbox, or return the one already holding this name, or,
+   * without a name, the one already holding this `externalId`.
    *
    * The control plane owns the reconciliation: an alive sandbox is returned as
    * is, a FAILED/TERMINATED one is replaced, and a deletion or concurrent
@@ -1415,10 +1417,14 @@ export class SandboxInstance {
    * A sandbox in standby counts as alive: it is returned and resumes with its
    * memory, processes and files. The existing sandbox keeps its own
    * configuration; the image, memory, region and envs of this request are
-   * not applied, and a warning is logged when they differ. Without a `name`,
-   * this always creates a new sandbox.
+   * not applied, and a warning is logged when they differ.
    *
-   * @param sandbox - Shorthand configuration or full `Sandbox` model; set a `name` to make the call reuse a sandbox.
+   * Without a `name`, set `externalId` to reuse by your own identifier: the
+   * newest live sandbox with that external ID is returned, and concurrent calls
+   * for one external ID create a single sandbox, named by the server. With
+   * neither `name` nor `externalId`, this always creates a new sandbox.
+   *
+   * @param sandbox - Shorthand configuration or full `Sandbox` model; set a `name` or an `externalId` to make the call reuse a sandbox.
    * @param options - Same as `create()` options, except `createIfNotExist`.
    * @returns The existing or newly created sandbox.
    * @see https://docs.blaxel.ai/Sandboxes/Lifecycle-recipe for choosing between ttl, ttl-idle, ttl-max-age and date policies.
@@ -1431,6 +1437,9 @@ export class SandboxInstance {
    *   region: "us-pdx-1",
    *   lifecycle: { expirationPolicies: [{ type: "ttl-idle", value: "1h", action: "delete" }] },
    * });
+   *
+   * // One sandbox per user, even when requests race: no name, an external ID.
+   * const userSandbox = await SandboxInstance.createIfNotExists({ externalId: "user-42" });
    * ```
    */
   static async createIfNotExists(sandbox: SandboxModel | SandboxCreateConfiguration, options: Omit<SandboxCreateOptions, "createIfNotExist"> = {}) {
