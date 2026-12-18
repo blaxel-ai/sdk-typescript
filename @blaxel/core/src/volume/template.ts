@@ -45,17 +45,18 @@ export type VolumeTemplateCreateConfiguration = {
  * @example
  * ```typescript
  * const template = await VolumeTemplateInstance.createIfNotExists({
- *   name: "node-modules",
+ *   name: "starter-files",
  *   source: {
  *     image: "blaxel/base-image:latest",
- *     command: ["sh", "-c", "chown -R 1000:1000 /data"],
- *     size: 10240,
- *     files: [{ name: "deps.tar.zst", url: "https://example.com/deps.tar.zst", size: 734003200, extract: "tar.zst" }],
+ *     // Writes the content itself; add `files` (https url, exact byte size,
+ *     // name, extract) to unpack archives of your own first.
+ *     command: ["sh", "-c", "mkdir -p /data/app && echo 'built by the template' > /data/app/README.txt"],
+ *     size: 1024,
  *   },
  * });
  * const sandbox = await SandboxInstance.create({
  *   region: "us-pdx-1",
- *   volumes: [{ name: "deps", mountPath: "/data", type: "ephemeral", sizeMb: 4096, template: template.name }],
+ *   volumes: [{ name: "starter", mountPath: "/data", type: "ephemeral", sizeMb: 4096, template: template.name }],
  * });
  * ```
  */
