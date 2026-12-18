@@ -1,14 +1,22 @@
 import { Sandbox } from "../../client/types.gen.js";
 import { ResponseError, SandboxAction } from "../action.js";
 import { isRetryableGatewayError, isTransientResetError, retryOnTransientReset } from "../../common/transient-retry.js";
-import { DeleteProcessByIdentifierKillResponse, DeleteProcessByIdentifierResponse, GetProcessByIdentifierResponse, GetProcessResponse, PostProcessResponse, ProcessRequest, deleteProcessByIdentifier, deleteProcessByIdentifierKill, deleteProcessByIdentifierStdin, getProcess, getProcessByIdentifier, getProcessByIdentifierLogs, getProcessByIdentifierLogsStream, getProcessByIdentifierWait, postProcess, postProcessByIdentifierStdin } from "../client/index.js";
-import { ProcessRequestWithLog, ProcessResponseWithLog } from "../types.js";
+import { DeleteProcessByIdentifierKillResponse, DeleteProcessByIdentifierResponse, GetProcessByIdentifierResponse, GetProcessResponse, PostProcessResponse, ProcessRequest, deleteProcessByIdentifier, deleteProcessByIdentifierKill, deleteProcessByIdentifierStdin, getProcess, getProcessByIdentifier, getProcessByIdentifierLogs, getProcessByIdentifierLogsRaw, getProcessByIdentifierLogsStream, getProcessByIdentifierWait, postProcess, postProcessByIdentifierStdin } from "../client/index.js";
+import type { ProcessOutputRange, ProcessOutputStream, ProcessRequestWithLog, ProcessResponseWithLog } from "../types.js";
 
 // Server-side hold per long-poll: just under the gateway's 120s cut on held requests.
 const PROCESS_WAIT_MAX_SECONDS = 119;
 // Client-side slack on top of the hold before a wait request counts as stalled.
 const PROCESS_WAIT_GRACE_SECONDS = 10;
 const waitSeconds = (remainingMs: number) => Math.max(1, Math.ceil(Math.min(PROCESS_WAIT_MAX_SECONDS, remainingMs / 1000)));
+
+// The sandbox API prefixes an output tail with this line when it dropped the
+// head of the output (process responses inline the last 64 KB of each stream).
+const TRUNCATION_MARKER = "[... truncated, see the process log file for the full output ...]\n";
+
+type ProcessOutputFields = { pid?: string; stdout?: string; stderr?: string; logs?: string };
+
+const isTruncated = (output?: string) => output?.startsWith(TRUNCATION_MARKER) ?? false;
 
 /**
  * Run and manage processes in a sandbox. Reach it through `sandbox.process`.
@@ -226,7 +234,10 @@ export class SandboxProcess extends SandboxAction {
         baseUrl: this.url,
       }));
       this.handleResponseError(response, data, error);
-      const result = data as PostProcessResponse;
+      let result = data as PostProcessResponse;
+      if (shouldWaitForCompletion) {
+        result = await this.withWholeOutput(result, result.pid);
+      }
       if (onLog || onStdout || onStderr) {
         const streamControl = this.streamLogs(result.pid, { onLog, onStdout, onStderr });
         return {
@@ -285,7 +296,7 @@ export class SandboxProcess extends SandboxAction {
           }
         }
         return {
-          ...data,
+          ...await this.withWholeOutput(data, data.pid),
           close: () => {},
         };
       }
@@ -394,7 +405,7 @@ export class SandboxProcess extends SandboxAction {
     }
 
     return {
-      ...result,
+      ...await this.withWholeOutput(result, result.pid),
       close: () => controller.abort(),
     };
   }
@@ -411,7 +422,8 @@ export class SandboxProcess extends SandboxAction {
    * @param options - `maxWait`: milliseconds to wait, default 60000, `-1` for
    * no limit; `interval`: milliseconds between requests, default 1000;
    * `signal`: an AbortSignal to cancel the wait.
-   * @returns The ended process with its `status`, `exitCode` and output.
+   * @returns The ended process with its `status`, `exitCode` and output: all
+   * of it the sandbox holds (up to 32 MB per stream), not just the last 64 KB.
    * @throws When `maxWait` runs out ("Process did not finish in time"), or with the signal's reason when aborted.
    *
    * @example
@@ -470,13 +482,17 @@ export class SandboxProcess extends SandboxAction {
         await new Promise<void>(resolve => { pollTimer = setTimeout(resolve, interval); });
       }
     };
+    let ended: GetProcessByIdentifierResponse;
     try {
-      return await Promise.race([poll(), interrupted]);
+      ended = await Promise.race([poll(), interrupted]);
     } finally {
       clearTimeout(timeout);
       clearTimeout(pollTimer);
       signal?.removeEventListener("abort", cancel);
     }
+    // Outside the deadline: the process has ended, reading its output must not
+    // turn that into a timeout. The caller's signal still cancels it.
+    return this.withWholeOutput(ended, identifier, signal);
   }
 
   /** One long-poll on GET /process/{identifier}/wait; undefined when the sandbox predates the route. */
@@ -515,7 +531,7 @@ export class SandboxProcess extends SandboxAction {
    *
    * @param identifier - The process `pid` or `name`.
    * @param options - `signal` to cancel the request; `retry` (default true).
-   * @returns The process: `status`, `exitCode`, timestamps, settings, and `stdout`, `stderr` and `logs` holding the last 64 KB of each stream (use `logs()` for more).
+   * @returns The process: `status`, `exitCode`, timestamps, settings, and `stdout`, `stderr` and `logs` holding the last 64 KB of each stream (use `logs()` or `readOutput()` for more).
    * @throws ResponseError with status 404 when no process matches.
    */
   async get(identifier: string, { signal, retry = true }: { signal?: AbortSignal; retry?: boolean } = {}): Promise<GetProcessByIdentifierResponse> {
@@ -611,16 +627,40 @@ export class SandboxProcess extends SandboxAction {
   }
 
   /**
-   * Get the output of a process so far, running or ended.
+   * Get the output of a process so far, running or ended: everything the
+   * sandbox still holds, which is the last 32 MB of each stream at most. When
+   * the head of a stream was released, its text starts with a
+   * `[... truncated ...]` line. Use `readOutput()` for the raw bytes, or to
+   * read in pieces. Sandboxes older than the raw output endpoint return the
+   * last 4 MB of each stream.
    *
    * @param identifier - The process `pid` or `name`.
    * @param type - `"stdout"`, `"stderr"` or `"all"` (default). `"all"` is
    * stdout followed by stderr, not interleaved in time order; use
    * `streamLogs()` or exec callbacks for live, ordered output.
-   * @returns The output as one string (the last 4 MB of each stream at most), empty when there is none.
+   * @returns The output as one string, empty when there is none.
    */
   async logs(identifier: string, type: "stdout" | "stderr" | "all" = "all"): Promise<string> {
-    // Idempotent GET: self-heal a transient connection reset.
+    if (type !== "all" && type !== "stdout" && type !== "stderr") {
+      throw new Error("Unsupported log type");
+    }
+    let stdout: string | undefined;
+    let stderr: string | undefined;
+    try {
+      stdout = type === "stderr" ? "" : await this.wholeOutput(identifier, "stdout");
+      stderr = type === "stdout" ? "" : await this.wholeOutput(identifier, "stderr");
+    } catch (error) {
+      // A JSON 404 from the raw endpoint: no output file for this process (one
+      // restored from an older state, or a deleted file). /logs still answers
+      // from memory, and says so itself when the process is unknown.
+      if (!(error instanceof ResponseError) || error.status !== 404) throw error;
+      stdout = stderr = undefined;
+    }
+    if (stdout !== undefined && stderr !== undefined) {
+      return stdout + stderr;
+    }
+
+    // Sandbox older than GET /process/{identifier}/logs/raw, or no output file.
     const data = await retryOnTransientReset(async () => {
       const { response, data, error } = await getProcessByIdentifierLogs(this.withClient({
         path: { identifier },
@@ -633,9 +673,109 @@ export class SandboxProcess extends SandboxAction {
       return data?.logs || "";
     } else if (type === "stdout") {
       return data?.stdout || "";
-    } else if (type === "stderr") {
-      return data?.stderr || "";
     }
-    throw new Error("Unsupported log type");
+    return data?.stderr || "";
+  }
+
+  /**
+   * Read a range of a process output stream as raw bytes, from its log file in
+   * the sandbox. Offsets are absolute (offset N is the Nth byte the stream ever
+   * produced), so a long output can be read in pieces, and a running process
+   * followed, by asking for the next range at `offset + data.length`. Retried
+   * on transient connection resets.
+   *
+   * The sandbox keeps the last 32 MB of each stream at most, and less when
+   * many processes share its memory: output before `retainedOffset` is gone.
+   *
+   * @param identifier - The process `pid` or `name`.
+   * @param options - `stream`: `"stdout"` (default) or `"stderr"`; `offset`:
+   * first byte to read, default the first one retained; `limit`: most bytes to
+   * read, default everything written so far; `signal` to cancel the request.
+   * @returns The bytes and where they sit in the stream.
+   * @throws ResponseError with status 404 when no process matches, 416 when
+   * `offset` is past the end of the output; an Error when the sandbox is too
+   * old to serve output ranges.
+   *
+   * @example
+   * ```typescript
+   * // Follow a running process until it ends.
+   * let offset = 0;
+   * for (;;) {
+   *   const range = await sandbox.process.readOutput("build", { offset });
+   *   process.stdout.write(range.data);
+   *   offset = range.offset + range.data.length;
+   *   if (range.status !== "running" && offset >= range.size) break;
+   *   await new Promise((resolve) => setTimeout(resolve, 1000));
+   * }
+   * ```
+   */
+  async readOutput(identifier: string, { stream = "stdout", offset, limit, signal }: {
+    stream?: ProcessOutputStream; offset?: number; limit?: number; signal?: AbortSignal;
+  } = {}): Promise<ProcessOutputRange> {
+    const range = await this.readOutputRange(identifier, { stream, offset, limit, signal });
+    if (!range) {
+      throw new Error("readOutput needs a newer sandbox API: this sandbox cannot serve process output ranges; update its image (a plain-text 404 can also come from a proxy in front of the sandbox)");
+    }
+    return range;
+  }
+
+  /** One GET /process/{identifier}/logs/raw; undefined when the sandbox predates the route. */
+  private async readOutputRange(identifier: string, { stream, offset, limit, signal }: {
+    stream: ProcessOutputStream; offset?: number; limit?: number; signal?: AbortSignal;
+  }): Promise<ProcessOutputRange | undefined> {
+    return retryOnTransientReset(async () => {
+      const { response, data, error } = await getProcessByIdentifierLogsRaw(this.withClient({
+        path: { identifier },
+        query: { stream, offset, limit },
+        baseUrl: this.url,
+        signal,
+        parseAs: "arrayBuffer",
+      }));
+      // gin answers an unknown route with a plain-text 404; the endpoint's own 404 is JSON.
+      if (response.status === 404 && typeof error === "string") return undefined;
+      this.handleResponseError(response, data, error);
+      const header = (name: string) => Number(response.headers.get(name) ?? 0);
+      return {
+        data: new Uint8Array(data as unknown as ArrayBuffer),
+        offset: header("X-Log-Offset"),
+        size: header("X-Log-Size"),
+        retainedOffset: header("X-Log-Retained-Offset"),
+        truncated: response.headers.get("X-Log-Truncated") === "true",
+        status: response.headers.get("X-Process-Status") ?? "",
+      };
+    });
+  }
+
+  /**
+   * Everything the sandbox holds of one stream, as text, prefixed with the
+   * sandbox's truncation line when its head was released; undefined when the
+   * sandbox predates output ranges.
+   */
+  private async wholeOutput(identifier: string, stream: ProcessOutputStream, signal?: AbortSignal): Promise<string | undefined> {
+    const range = await this.readOutputRange(identifier, { stream, signal });
+    if (!range) return undefined;
+    const text = new TextDecoder().decode(range.data);
+    return range.retainedOffset > 0 ? TRUNCATION_MARKER + text : text;
+  }
+
+  /**
+   * Replaces the 64 KB (or 4 MB) output tails of an ended process with
+   * everything the sandbox holds. The tails are kept if the sandbox cannot
+   * serve output ranges or the read fails: they already say they are partial.
+   * Cancelling `signal` rejects with its reason instead.
+   */
+  private async withWholeOutput<T extends ProcessOutputFields>(result: T, identifier: string, signal?: AbortSignal): Promise<T> {
+    if (!isTruncated(result.stdout) && !isTruncated(result.stderr)) return result;
+    const id = result.pid || identifier;
+    try {
+      signal?.throwIfAborted();
+      const stdout = isTruncated(result.stdout) ? await this.wholeOutput(id, "stdout", signal) : result.stdout;
+      const stderr = isTruncated(result.stderr) ? await this.wholeOutput(id, "stderr", signal) : result.stderr;
+      if (stdout === undefined || stderr === undefined) return result;
+      return { ...result, stdout, stderr, logs: stdout + stderr };
+    } catch {
+      signal?.throwIfAborted();
+      return result;
+    }
   }
 }

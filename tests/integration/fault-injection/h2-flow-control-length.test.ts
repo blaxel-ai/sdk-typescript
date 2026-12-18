@@ -309,3 +309,91 @@ describe("HTTP/2 content-length framing across the 65535 boundary", () => {
     expect(recorded.headers["content-length"]).toBeUndefined();
   });
 });
+
+describe("HTTP/2 response bodies apply backpressure", () => {
+  it("a slow reader stops the sender instead of buffering the whole body", async () => {
+    const { cert, key } = getTestTlsCert();
+    const size = 8 * 1024 * 1024;
+    const piece = Buffer.alloc(64 * 1024, 0x61);
+    let flushed = 0;
+    const server = http2.createSecureServer({ cert, key, ALPNProtocols: ["h2"] });
+    server.on("error", () => {});
+    server.on("sessionError", () => {});
+    server.on("stream", (stream) => {
+      stream.on("error", () => {});
+      stream.respond({ [http2.constants.HTTP2_HEADER_STATUS]: 200, "content-type": "application/octet-stream" });
+      let sent = 0;
+      const pump = () => {
+        while (sent < size) {
+          sent += piece.length;
+          const more = stream.write(piece, () => { flushed += piece.length; });
+          if (!more) { stream.once("drain", pump); return; }
+        }
+        stream.end();
+      };
+      pump();
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    if (addr === null || typeof addr === "string") throw new Error("server failed to bind");
+    let session: http2.ClientHttp2Session | undefined;
+    try {
+      // Default 64 KB windows: only flow control can hold the sender back.
+      session = await connectClient(`https://127.0.0.1:${addr.port}`);
+      const res = await createH2Fetch(session)(new Request(`https://127.0.0.1:${addr.port}/slow`));
+      const reader = res.body!.getReader();
+      const first = await reader.read();
+      expect(first.done).toBe(false);
+
+      await new Promise((r) => setTimeout(r, 300));
+      // Without backpressure the client keeps reading and acking: all 8 MB arrive.
+      expect(flushed).toBeLessThan(2 * 1024 * 1024);
+
+      let total = first.value!.byteLength;
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        total += chunk.value.byteLength;
+      }
+      expect(total).toBe(size);
+    } finally {
+      // Node 22's server.close() waits for open sessions: end the client's first.
+      session?.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("a body nobody reads still drains to its end, so its stream is released", async () => {
+    const { cert, key } = getTestTlsCert();
+    const size = 1024 * 1024;
+    let flushed = 0;
+    let streamClosed = false;
+    const server = http2.createSecureServer({ cert, key, ALPNProtocols: ["h2"] });
+    server.on("error", () => {});
+    server.on("sessionError", () => {});
+    server.on("stream", (stream) => {
+      stream.on("error", () => {});
+      stream.on("close", () => { streamClosed = true; });
+      stream.respond({ [http2.constants.HTTP2_HEADER_STATUS]: 200, "content-type": "application/octet-stream" });
+      stream.end(Buffer.alloc(size, 0x61), () => { flushed = size; });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    if (addr === null || typeof addr === "string") throw new Error("server failed to bind");
+    let session: http2.ClientHttp2Session | undefined;
+    try {
+      session = await connectClient(`https://127.0.0.1:${addr.port}`);
+      // Like res.ok polling: the Response is kept, its body never touched.
+      const res = await createH2Fetch(session)(new Request(`https://127.0.0.1:${addr.port}/unread`));
+      expect(res.ok).toBe(true);
+      for (let waited = 0; !streamClosed && waited < 3000; waited += 50) {
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      // Paused for good, the stream would never end: the sender stalls at the window.
+      expect(flushed).toBe(size);
+      expect(streamClosed).toBe(true);
+      expect(res.body!.locked).toBe(false);
+    } finally {
+      session?.destroy();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
