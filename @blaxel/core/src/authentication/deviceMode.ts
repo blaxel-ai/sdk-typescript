@@ -80,4 +80,10 @@ export class DeviceMode {
   get token() {
     return this.accessToken;
   }
+
+  /** The Baseten token from `bl login`, kept as is when the bl access token refreshes. */
+  get basetenAuthorization() {
+    const token = env.BL_BASETEN_ACCESS_TOKEN || this.credentials.baseten_access_token;
+    return token ? `Bearer ${token}` : "";
+  }
 }

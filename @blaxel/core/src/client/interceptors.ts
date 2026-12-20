@@ -12,6 +12,14 @@ type Interceptor = (
 // `~/.blaxel/config.yaml`.
 const DEFAULT_CONTROLPLANE_BASE_URL = "https://api.blaxel.ai/v0";
 
+function sameOrigin(a: string, b: string): boolean {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
+
 export const interceptors: Interceptor[] = [
   // Authentication interceptor
   async (request: Request, options: Record<string, unknown>) => {
@@ -50,6 +58,11 @@ export const interceptors: Interceptor[] = [
 
     for (const header in settings.headers) {
       request.headers.set(header, settings.headers[header]);
+    }
+    // The Baseten token goes to the Blaxel API only, never to sandboxes or workloads.
+    const baseten = settings.basetenAuthorization;
+    if (baseten && sameOrigin(request.url, settings.baseUrl)) {
+      request.headers.set("X-Baseten-Authorization", baseten);
     }
     return request;
   },

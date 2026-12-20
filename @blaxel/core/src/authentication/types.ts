@@ -7,4 +7,6 @@ export type CredentialsType = {
   device_code?: string;
   expires_in?: number;
   workspace?: string;
+  // Short-lived Baseten access token issued with the latest `bl login`.
+  baseten_access_token?: string;
 }

@@ -317,6 +317,14 @@ class Settings {
     return this.credentials.authorization;
   }
 
+  /** `X-Baseten-Authorization` value for Blaxel API requests made with a user's `bl login`, or `""`. */
+  get basetenAuthorization(): string {
+    if (this.config.apikey) {
+      return "";
+    }
+    return this.credentials.basetenAuthorization;
+  }
+
   get token(): string {
     if(this.config.apikey) {
       return this.config.apikey;

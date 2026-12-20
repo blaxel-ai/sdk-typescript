@@ -29,6 +29,11 @@ export class Credentials {
   get token() {
     return "";
   }
+
+  /** `X-Baseten-Authorization` value; only a user's `bl login` has one. */
+  get basetenAuthorization() {
+    return "";
+  }
 }
 
 /**
