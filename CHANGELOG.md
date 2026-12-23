@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.49](https://github.com/blaxel-ai/sdk-typescript/compare/v0.3.48...v0.3.49) (2026-12-23)
+
+
+### Bug Fixes
+
+* **core:** wait for the response after a graceful HTTP/2 GOAWAY ([#569](https://github.com/blaxel-ai/sdk-typescript/issues/569)) ([46cb55d](https://github.com/blaxel-ai/sdk-typescript/commit/46cb55dfd02802eeacd0bf1b0cfa8679270ac7c3))
+
 ## [0.3.48](https://github.com/blaxel-ai/sdk-typescript/compare/v0.3.47...v0.3.48) (2026-12-18)
 
 
