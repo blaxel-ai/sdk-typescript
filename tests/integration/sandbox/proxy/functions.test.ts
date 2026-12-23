@@ -1,7 +1,7 @@
 import { SandboxInstance } from "@blaxel/core"
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { defaultImage, defaultLabels, defaultRegion, uniqueName } from '../helpers.js'
-import { createEchoServerSandbox, funcProxyHelperScript, lowercaseKeys, parseFullJsonOutput, proxyCleanup } from './helpers.js'
+import { createEchoServerSandbox, funcProxyHelperScript, lowercaseKeys, parseFullJsonOutput, proxyCleanup, SCRUBBED_SECRET } from './helpers.js'
 
 /**
  * Exercises the proxy's dynamic `{{FUNC:*}}` placeholders end to end:
@@ -250,7 +250,8 @@ describe('dynamic {{FUNC:*}} placeholder validation', () => {
   it('resolves the secret on the wire but never exposes raw templates or the secret', async () => {
     const res = await runGet(coreUrl)
     const h = lowercaseKeys(res.upstream.headers)
-    expect(h["x-token"]).toBe(`Bearer ${SECRET}`)
+    // The echo shows the scrubbed marker: the upstream got exactly the secret.
+    expect(h["x-token"]).toBe(`Bearer ${SCRUBBED_SECRET}`)
     expect(h["x-uuid"]).not.toContain("{{FUNC:")
     expect(h["x-token"]).not.toContain("{{SECRET:")
     // Secret-only target is never echoed, and the secret never appears anywhere.
@@ -329,7 +330,7 @@ describe('dynamic {{FUNC:*}} placeholder validation', () => {
     const [funcPart, secretPart] = injected.split("::")
     // Function expanded to an RFC 3339 timestamp; secret substituted after.
     expect(funcPart).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/)
-    expect(secretPart).toBe(SECRET)
+    expect(secretPart).toBe(SCRUBBED_SECRET)
     // Only the datetime function token is echoed; the secret is never present.
     expect(echoTokens(res, "X-Func-And-Secret")).toEqual([{ name: "datetime", value: funcPart }])
     expect(JSON.stringify(res.responseHeaders)).not.toContain(SECRET)
@@ -409,8 +410,9 @@ describe('dynamic {{FUNC:*}} placeholder validation', () => {
   it('substitutes a secret whose value is placeholder syntax verbatim (never re-interpreted)', async () => {
     const res = await runGet(failSafeUrl)
     // The secret value "{{FUNC:uuid()}}" is inserted after the function pass has
-    // already run, so it is never expanded into a UUID.
-    expect(lowercaseKeys(res.upstream.headers)["x-tricky-secret"]).toBe(TRICKY_SECRET)
+    // already run, so it is never expanded into a UUID. The echo is scrubbed only
+    // when the upstream got that exact value; an expanded UUID would come back as is.
+    expect(lowercaseKeys(res.upstream.headers)["x-tricky-secret"]).toBe(SCRUBBED_SECRET)
     expect(echoTokens(res, "X-Tricky-Secret")).toBeUndefined()
   }, 60_000)
 

@@ -1,7 +1,7 @@
 import { SandboxInstance } from "@blaxel/core"
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { defaultImage, defaultLabels, defaultRegion, uniqueName } from '../helpers.js'
-import { createEchoServerSandbox, createReadyProxySandbox, execProxyCommandWithRetry, lowercaseKeys, parseJsonObjectOutput, proxyCleanup } from './helpers.js'
+import { createEchoServerSandbox, createReadyProxySandbox, execProxyCommandWithRetry, lowercaseKeys, parseJsonObjectOutput, proxyCleanup, SCRUBBED_SECRET } from './helpers.js'
 
 type HttpBinResponse = {
   headers: Record<string, string>
@@ -57,7 +57,7 @@ describe('proxy end-to-end functionality', () => {
       (result) => {
         if (result.exitCode !== 0) return false
         const headers = lowercaseKeys(parseJsonObjectOutput<HttpBinResponse>(result.logs).headers)
-        return headers["x-proxy-test"] === "header-injected" && headers["x-api-key"] === "resolved-secret-42"
+        return headers["x-proxy-test"] === "header-injected" && headers["x-api-key"] === SCRUBBED_SECRET
       },
     )
   }, 240_000)
@@ -67,7 +67,7 @@ describe('proxy end-to-end functionality', () => {
     expect(result.exitCode, result.logs).toBe(0)
     const headers = lowercaseKeys(parseJsonObjectOutput<HttpBinResponse>(result.logs).headers)
     expect(headers["x-proxy-test"]).toBe("header-injected")
-    expect(headers["x-api-key"]).toBe("resolved-secret-42")
+    expect(headers["x-api-key"]).toBe(SCRUBBED_SECRET)
   }, 60_000)
 
   it('routes POST requests through the proxy with body injection', async () => {
@@ -77,9 +77,9 @@ describe('proxy end-to-end functionality', () => {
     expect(response.json.user_data).toBe("original")
     const headers = lowercaseKeys(response.headers)
     expect(headers["x-proxy-test"]).toBe("header-injected")
-    expect(headers["x-api-key"]).toBe("resolved-secret-42")
+    expect(headers["x-api-key"]).toBe(SCRUBBED_SECRET)
     expect(response.json.injected_field).toBe("body-injected")
-    expect(response.json.secret_body).toBe("resolved-secret-42")
+    expect(response.json.secret_body).toBe(SCRUBBED_SECRET)
   }, 60_000)
 
   it('preserves user-sent headers when routing through the proxy', async () => {

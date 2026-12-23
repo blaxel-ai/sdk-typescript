@@ -1,7 +1,7 @@
 import { SandboxInstance } from "@blaxel/core"
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { defaultImage, defaultLabels, defaultRegion, uniqueName } from '../helpers.js'
-import { createEchoServerSandbox, createReadyProxySandbox, execProxyCommandWithRetry, lowercaseKeys, parseJsonObjectOutput, proxyCleanup } from './helpers.js'
+import { createEchoServerSandbox, createReadyProxySandbox, execProxyCommandWithRetry, lowercaseKeys, parseJsonObjectOutput, proxyCleanup, SCRUBBED_SECRET } from './helpers.js'
 
 type HttpBinResponse = {
   headers: Record<string, string>
@@ -166,7 +166,7 @@ describe('proxy end-to-end functionality over HTTP/2', () => {
       (result) => {
         if (result.exitCode !== 0) return false
         const headers = lowercaseKeys(parseJsonObjectOutput<HttpBinResponse>(result.logs).headers)
-        return headers["x-proxy-test"] === "header-injected" && headers["x-api-key"] === "resolved-secret-42"
+        return headers["x-proxy-test"] === "header-injected" && headers["x-api-key"] === SCRUBBED_SECRET
       },
     )
     await sandbox.fs.write("/tmp/proxy-test-h2.js", http2HelperScript)
@@ -181,7 +181,7 @@ describe('proxy end-to-end functionality over HTTP/2', () => {
     const httpbin = JSON.parse(out.body) as HttpBinResponse
     const headers = lowercaseKeys(httpbin.headers)
     expect(headers["x-proxy-test"]).toBe("header-injected")
-    expect(headers["x-api-key"]).toBe("resolved-secret-42")
+    expect(headers["x-api-key"]).toBe(SCRUBBED_SECRET)
   }, 60_000)
 
   it('routes HTTP/2 POST through the proxy with body injection', async () => {
@@ -193,10 +193,10 @@ describe('proxy end-to-end functionality over HTTP/2', () => {
     const httpbin = JSON.parse(out.body) as HttpBinResponse
     expect(httpbin.json?.user_data).toBe("from-h2")
     expect(httpbin.json?.injected_field).toBe("body-injected")
-    expect(httpbin.json?.secret_body).toBe("resolved-secret-42")
+    expect(httpbin.json?.secret_body).toBe(SCRUBBED_SECRET)
     const headers = lowercaseKeys(httpbin.headers)
     expect(headers["x-proxy-test"]).toBe("header-injected")
-    expect(headers["x-api-key"]).toBe("resolved-secret-42")
+    expect(headers["x-api-key"]).toBe(SCRUBBED_SECRET)
   }, 60_000)
 
   it('preserves user-sent headers over HTTP/2 through the proxy', async () => {

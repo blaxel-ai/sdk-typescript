@@ -1,7 +1,7 @@
 import { SandboxInstance, Sandbox as SandboxModel } from "@blaxel/core"
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { defaultImage, defaultLabels, defaultRegion, sleep, uniqueName, waitForSandboxDeployed } from './helpers.js'
-import { createEchoServerSandbox, lowercaseKeys, parseJsonOutput, proxyHelperScript } from './proxy/helpers.js'
+import { createEchoServerSandbox, lowercaseKeys, parseJsonOutput, proxyHelperScript, SCRUBBED_SECRET } from './proxy/helpers.js'
 
 describe('Sandbox Update Operations', () => {
   const createdSandboxes: string[] = []
@@ -435,7 +435,7 @@ describe('Sandbox Update Operations', () => {
       const response = parseJsonOutput(result.logs)
       const headers = lowercaseKeys(response.headers)
       expect(headers["x-update-test"]).toBe("changed-via-update")
-      expect(headers["x-api-key"]).toBe("secret-value-42")
+      expect(headers["x-api-key"]).toBe(SCRUBBED_SECRET)
     }, 60_000)
 
     it('updates again — drops secret, changes header value', async () => {

@@ -1,7 +1,7 @@
 import { SandboxInstance } from "@blaxel/core"
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { defaultImage, defaultLabels, defaultRegion, uniqueName } from '../helpers.js'
-import { createEchoServerSandbox, lowercaseKeys, parseFullJsonOutput, parseJsonOutput, proxyCleanup, proxyHelperScript } from './helpers.js'
+import { createEchoServerSandbox, lowercaseKeys, parseFullJsonOutput, parseJsonOutput, proxyCleanup, proxyHelperScript, SCRUBBED_SECRET } from './helpers.js'
 
 describe('secrets replacement validation', () => {
   const createdSandboxes: string[] = []
@@ -49,7 +49,7 @@ describe('secrets replacement validation', () => {
     const result = await secretSandbox.process.exec({ command: `node /tmp/proxy-test.js GET ${headersUrl}`, waitForCompletion: true })
     expect(result.exitCode).toBe(0)
     const headers = lowercaseKeys(parseJsonOutput(result.logs).headers)
-    expect(headers["x-token"]).toBe("Bearer tok_live_abc123")
+    expect(headers["x-token"]).toBe(`Bearer ${SCRUBBED_SECRET}`)
     expect(headers["x-plain"]).toBe("no-secret-here")
   }, 60_000)
 
@@ -65,7 +65,7 @@ describe('secrets replacement validation', () => {
     expect(result.exitCode).toBe(0)
     const response = parseJsonOutput(result.logs)
     expect(response.json.user_field).toBe("untouched")
-    expect(response.json.secret_key).toBe("tok_live_abc123")
+    expect(response.json.secret_key).toBe(SCRUBBED_SECRET)
     expect(response.json.composite).toBe("prefix-ALPHA-suffix")
   }, 60_000)
 
@@ -86,7 +86,7 @@ describe('secrets replacement validation', () => {
     const result = await secretSandbox.process.exec({ command: `node /tmp/proxy-test.js GET ${headersUrl} '{"X-User-Token":"{{SECRET:api-token}}","X-User-Combo":"pre-{{SECRET:part-a}}-post"}'`, waitForCompletion: true })
     expect(result.exitCode).toBe(0)
     const headers = lowercaseKeys(parseJsonOutput(result.logs).headers)
-    expect(headers["x-user-token"]).toBe("tok_live_abc123")
+    expect(headers["x-user-token"]).toBe(SCRUBBED_SECRET)
     expect(headers["x-user-combo"]).toBe("pre-ALPHA-post")
   }, 60_000)
 
@@ -94,7 +94,7 @@ describe('secrets replacement validation', () => {
     const result = await secretSandbox.process.exec({ command: `node /tmp/proxy-test.js POST ${postUrl} '{}' '{"api_key":"{{SECRET:api-token}}","mixed":"hello-{{SECRET:part-b}}-world"}'`, waitForCompletion: true })
     expect(result.exitCode).toBe(0)
     const response = parseJsonOutput(result.logs)
-    expect(response.json.api_key).toBe("tok_live_abc123")
+    expect(response.json.api_key).toBe(SCRUBBED_SECRET)
     expect(response.json.mixed).toBe("hello-BETA-world")
   }, 60_000)
 

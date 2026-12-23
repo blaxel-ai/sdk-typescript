@@ -1,7 +1,7 @@
 import { SandboxInstance } from "@blaxel/core"
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { defaultLabels, defaultRegion, uniqueName } from '../helpers.js'
-import { createEchoServerSandbox, lowercaseKeys, parseJsonOutput, proxyCleanup } from './helpers.js'
+import { createEchoServerSandbox, lowercaseKeys, parseJsonOutput, proxyCleanup, SCRUBBED_SECRET } from './helpers.js'
 
 describe('proxy e2e with Python requests (py-app image)', () => {
   const createdSandboxes: string[] = []
@@ -53,7 +53,7 @@ print(resp.text)
     if (result.exitCode !== 0) throw new Error(`python3 exited ${result.exitCode}: ${result.logs?.slice(0, 1500)}`)
     const headers = lowercaseKeys(parseJsonOutput(result.logs).headers)
     expect(headers["x-proxy-test"]).toBe("header-injected")
-    expect(headers["x-api-key"]).toBe("resolved-secret-42")
+    expect(headers["x-api-key"]).toBe(SCRUBBED_SECRET)
   }, 90_000)
 
   it('injects body fields via Python requests POST', async () => {
@@ -62,7 +62,7 @@ print(resp.text)
     const response = parseJsonOutput(result.logs)
     expect(response.json.user_data).toBe("from-python")
     expect(response.json.injected_field).toBe("body-injected")
-    expect(response.json.secret_body).toBe("resolved-secret-42")
+    expect(response.json.secret_body).toBe(SCRUBBED_SECRET)
   }, 90_000)
 
   it('preserves user-sent headers via Python requests', async () => {
