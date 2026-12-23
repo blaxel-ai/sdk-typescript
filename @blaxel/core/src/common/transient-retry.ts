@@ -17,6 +17,9 @@ const TRANSIENT_RESET_MARKERS = [
   "GOAWAY", // peer is draining the connection
   "HTTP/2 session closed before response", // thrown by our own h2 transport
   "HTTP/2 session sent GOAWAY before response",
+  // The peer closed the stream with no response and no error (e.g. a CANCEL
+  // reset while it drains after a graceful GOAWAY): nothing was answered.
+  "HTTP/2 stream closed before response",
 ];
 
 // HTTP statuses the edge/CDN (e.g. CloudFront) returns when it — not the
