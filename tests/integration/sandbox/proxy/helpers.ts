@@ -262,9 +262,6 @@ export function parseJsonObjectOutput<T extends object>(logs: string | undefined
  */
 export const SCRUBBED_SECRET = "[REDACTED]"
 
-/** Secrets in a stored proxy config come back sealed, never in plaintext. */
-export const SEALED_SECRET = /^blx-sealed-v1:/
-
 export function lowercaseKeys(obj: Record<string, string>): Record<string, string> {
   return Object.fromEntries(
     Object.entries(obj).map(([k, v]) => [k.toLowerCase(), v])

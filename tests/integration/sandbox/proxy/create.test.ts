@@ -1,7 +1,7 @@
 import { SandboxInstance } from "@blaxel/core"
 import { afterAll, describe, expect, it } from 'vitest'
 import { defaultImage, defaultLabels, defaultRegion, uniqueName } from '../helpers.js'
-import { proxyCleanup, SEALED_SECRET } from './helpers.js'
+import { proxyCleanup } from './helpers.js'
 
 describe('create with proxy', () => {
   const createdSandboxes: string[] = []
@@ -29,7 +29,7 @@ describe('create with proxy', () => {
     expect(sandbox.spec.network?.proxy?.routing?.[0]?.destinations).toContain("api.stripe.com")
     expect(sandbox.spec.network?.proxy?.routing?.[0]?.headers?.["Authorization"]).toBe("Bearer {{SECRET:stripe-key}}")
     expect(sandbox.spec.network?.proxy?.routing?.[0]?.headers?.["Stripe-Version"]).toBe("2024-12-18.acacia")
-    expect(sandbox.spec.network?.proxy?.routing?.[0]?.secrets).toEqual({ "stripe-key": expect.stringMatching(SEALED_SECRET) })
+    expect(sandbox.spec.network?.proxy?.routing?.[0]?.secrets).toBeUndefined()
   })
 
   it('creates a sandbox with proxy body injection', async () => {
@@ -86,12 +86,12 @@ describe('create with proxy', () => {
     expect(stripeRoute).toBeDefined()
     expect(stripeRoute?.headers?.["X-Request-Source"]).toBe("blaxel-sandbox")
     expect(stripeRoute?.body?.["api_key"]).toBe("{{SECRET:stripe-key}}")
-    expect(stripeRoute?.secrets).toEqual({ "stripe-key": expect.stringMatching(SEALED_SECRET) })
+    expect(stripeRoute?.secrets).toBeUndefined()
 
     const openaiRoute = proxyConfig?.routing?.find(r => r.destinations?.includes("api.openai.com"))
     expect(openaiRoute).toBeDefined()
     expect(openaiRoute?.headers?.["OpenAI-Organization"]).toBe("org-abc123")
-    expect(openaiRoute?.secrets).toEqual({ "openai-key": expect.stringMatching(SEALED_SECRET) })
+    expect(openaiRoute?.secrets).toBeUndefined()
 
     expect(proxyConfig?.bypass).toContain("*.s3.amazonaws.com")
   })
