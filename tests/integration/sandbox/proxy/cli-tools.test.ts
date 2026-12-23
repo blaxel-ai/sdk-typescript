@@ -1,7 +1,7 @@
 import { SandboxInstance } from "@blaxel/core"
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { defaultImage, defaultLabels, defaultRegion, uniqueName } from '../helpers.js'
-import { createEchoServerSandbox, lowercaseKeys, parseJsonOutput, proxyCleanup } from './helpers.js'
+import { createEchoServerSandbox, lowercaseKeys, parseJsonOutput, proxyCleanup, SCRUBBED_SECRET } from './helpers.js'
 
 describe('proxy e2e with common CLI tools', () => {
   const createdSandboxes: string[] = []
@@ -47,7 +47,7 @@ describe('proxy e2e with common CLI tools', () => {
       expect(result.exitCode).toBe(0)
       const headers = lowercaseKeys(parseJsonOutput(result.logs).headers)
       expect(headers["x-proxy-test"]).toBe("header-injected")
-      expect(headers["x-api-key"]).toBe("resolved-secret-42")
+      expect(headers["x-api-key"]).toBe(SCRUBBED_SECRET)
     }, 60_000)
 
     it('routes POST requests through the proxy with body injection', async () => {
@@ -56,7 +56,7 @@ describe('proxy e2e with common CLI tools', () => {
       const response = parseJsonOutput(result.logs)
       expect(response.json.user_data).toBe("from-curl")
       expect(response.json.injected_field).toBe("body-injected")
-      expect(response.json.secret_body).toBe("resolved-secret-42")
+      expect(response.json.secret_body).toBe(SCRUBBED_SECRET)
       const headers = lowercaseKeys(response.headers)
       expect(headers["x-proxy-test"]).toBe("header-injected")
     }, 60_000)
@@ -67,7 +67,7 @@ describe('proxy e2e with common CLI tools', () => {
       const headers = lowercaseKeys(parseJsonOutput(result.logs).headers)
       expect(headers["x-user-custom"]).toBe("from-curl")
       expect(headers["x-proxy-test"]).toBe("header-injected")
-      expect(headers["x-api-key"]).toBe("resolved-secret-42")
+      expect(headers["x-api-key"]).toBe(SCRUBBED_SECRET)
     }, 60_000)
 
     it('follows redirects through the proxy', async () => {

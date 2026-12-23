@@ -1,7 +1,7 @@
 import { SandboxInstance } from "@blaxel/core"
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { defaultImage, defaultLabels, defaultRegion, uniqueName } from '../helpers.js'
-import { createEchoServerSandbox, createReadyProxySandbox, execProxyCommandWithRetry, lowercaseKeys, parseJsonObjectOutput, proxyCleanup } from './helpers.js'
+import { createEchoServerSandbox, createReadyProxySandbox, execProxyCommandWithRetry, lowercaseKeys, parseJsonObjectOutput, proxyCleanup, SCRUBBED_SECRET } from './helpers.js'
 
 type HttpBinResponse = {
   headers: Record<string, string>
@@ -41,7 +41,7 @@ describe('proxy with wildcard (*) destination', () => {
       (result) => {
         if (result.exitCode !== 0) return false
         const headers = lowercaseKeys(parseJsonObjectOutput<HttpBinResponse>(result.logs).headers)
-        return headers["x-global-auth"] === "Bearer global-token-xyz"
+        return headers["x-global-auth"] === `Bearer ${SCRUBBED_SECRET}`
       },
     )
   }, 180_000)
@@ -50,6 +50,6 @@ describe('proxy with wildcard (*) destination', () => {
     const result = await execProxyCommandWithRetry(wildcardSandbox, `node /tmp/proxy-test.js GET ${headersUrl}`)
     expect(result.exitCode, result.logs).toBe(0)
     const headers = lowercaseKeys(parseJsonObjectOutput<HttpBinResponse>(result.logs).headers)
-    expect(headers["x-global-auth"]).toBe("Bearer global-token-xyz")
+    expect(headers["x-global-auth"]).toBe(`Bearer ${SCRUBBED_SECRET}`)
   }, 60_000)
 })

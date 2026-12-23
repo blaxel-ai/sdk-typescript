@@ -1,7 +1,7 @@
 import { SandboxInstance } from "@blaxel/core"
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { defaultImage, defaultLabels, defaultRegion, uniqueName } from '../helpers.js'
-import { createEchoServerSandbox, lowercaseKeys, parseJsonOutput, proxyCleanup, proxyHelperScript } from './helpers.js'
+import { createEchoServerSandbox, lowercaseKeys, parseJsonOutput, proxyCleanup, proxyHelperScript, SCRUBBED_SECRET } from './helpers.js'
 
 describe('proxy vs no-proxy comparison', () => {
   const createdSandboxes: string[] = []
@@ -68,7 +68,7 @@ describe('proxy vs no-proxy comparison', () => {
     const proxyHeaders = lowercaseKeys(parseJsonOutput(proxyResult.logs).headers)
     const noProxyHeaders = lowercaseKeys(parseJsonOutput(noProxyResult.logs).headers)
     expect(proxyHeaders["x-proxy-compare"]).toBe("with-proxy")
-    expect(proxyHeaders["x-api-key"]).toBe("comparison-secret-123")
+    expect(proxyHeaders["x-api-key"]).toBe(SCRUBBED_SECRET)
     expect(noProxyHeaders["x-proxy-compare"]).toBeUndefined()
     expect(noProxyHeaders["x-api-key"]).toBeUndefined()
     // console.log(`[compare GET headers] proxy: ${proxyResult.durationMs}ms, no-proxy: ${noProxyResult.durationMs}ms, overhead: ${proxyResult.durationMs - noProxyResult.durationMs}ms`)

@@ -253,6 +253,18 @@ export function parseJsonObjectOutput<T extends object>(logs: string | undefined
   return parseJsonOutput(logs) as T
 }
 
+/**
+ * The proxy scrubs secret values out of the responses it relays, so an echo
+ * server never shows a resolved secret: the value comes back as this marker.
+ * Seeing the marker where a secret was injected means the upstream received
+ * the exact secret value. Very short values (such as "ALPHA") are not scrubbed
+ * and still come back as sent.
+ */
+export const SCRUBBED_SECRET = "[REDACTED]"
+
+/** Secrets in a stored proxy config come back sealed, never in plaintext. */
+export const SEALED_SECRET = /^blx-sealed-v1:/
+
 export function lowercaseKeys(obj: Record<string, string>): Record<string, string> {
   return Object.fromEntries(
     Object.entries(obj).map(([k, v]) => [k.toLowerCase(), v])
