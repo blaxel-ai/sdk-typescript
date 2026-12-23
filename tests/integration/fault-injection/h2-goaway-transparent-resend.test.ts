@@ -14,7 +14,9 @@
 // transport against the fault harness and pin every side of that contract:
 //   - refused stream            -> re-sent, the caller only sees the 200,
 //   - non-idempotent POST       -> also re-sent, body replayed intact,
-//   - GOAWAY covering our stream (peer may have processed it) -> NOT re-sent,
+//   - graceful GOAWAY covering our stream, then answered -> the caller gets the
+//     response, nothing re-sent,
+//   - GOAWAY covering our stream, peer drops it (may have processed) -> NOT re-sent,
 //   - peer keeps draining       -> bounded at one re-send, then the error.
 import type http2 from "http2";
 import { afterEach, describe, expect, it } from "vitest";
@@ -107,6 +109,54 @@ describe("GOAWAY refusing a stream: transparent re-send", () => {
     // The POST reached the server exactly once: re-sending an ambiguous request
     // could duplicate the side effect.
     expect(server.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+  });
+
+  it("waits for the response when a graceful GOAWAY covers our stream", async () => {
+    // An edge recycling a connection (CloudFront, ALB, Envoy) sends GOAWAY with
+    // NO_ERROR and a lastStreamID that includes the in-flight request, then
+    // still answers it. The SDK used to fail such a request with "HTTP/2
+    // session sent GOAWAY before response" while the server processed it: a
+    // sandbox create came back as an error and left an orphan sandbox.
+    server = await startH2FaultServer({ command: { goawayIncludingThenRespondStreams: [2] } });
+    const h2fetch = poolBackedFetch();
+    await warmSession(h2fetch);
+
+    const response = await h2fetch(
+      new Request(`${server.url}/v0/sandboxes`, { method: "POST", body: "create-me" }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("create-me");
+    // Served once, never re-sent: the create cannot be duplicated.
+    expect(server.requests.filter((r) => r.method === "POST")).toHaveLength(1);
+
+    // The drained session is not reused: the next request opens a new one.
+    const next = await h2fetch(new Request(`${server.url}/after-drain`));
+    expect(next.status).toBe(200);
+    await next.text();
+  });
+
+  it("fails a covered stream the peer cancels during a graceful drain", async () => {
+    // After a graceful GOAWAY the request waits for its response. If the peer
+    // then cancels that stream, Node emits `close` without `error`, and a
+    // second, slow stream keeps the session open: the request must fail at
+    // once instead of waiting for the session to go away.
+    server = await startH2FaultServer({
+      command: { goawayIncludingThenCancelStreams: [3], delayResponseMs: 2_000 },
+    });
+    const h2fetch = poolBackedFetch();
+    await warmSession(h2fetch);
+
+    const slow = h2fetch(new Request(`${server.url}/slow`));
+    const started = Date.now();
+    await expect(
+      h2fetch(new Request(`${server.url}/v0/sandboxes`, { method: "POST", body: "create-me" })),
+    ).rejects.toThrow("HTTP/2 stream closed before response");
+    expect(Date.now() - started).toBeLessThan(1_000);
+
+    const slowResponse = await slow;
+    expect(slowResponse.status).toBe(200);
+    await slowResponse.text();
   });
 
   it("surfaces the error after a single re-send when the peer keeps draining", async () => {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   isRetryableGatewayError,
+  isTransientResetError,
   retryOnTransientReset,
 } from "../../@blaxel/core/src/common/transient-retry.js";
 
@@ -75,5 +76,16 @@ describe("retryOnTransientReset gateway handling", () => {
 
     await expect(retryOnTransientReset(fn)).rejects.toBe(err);
     expect(fn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("isTransientResetError h2 transport messages", () => {
+  it.each([
+    "HTTP/2 session closed before response",
+    "HTTP/2 session sent GOAWAY before response",
+    "HTTP/2 stream closed before response",
+  ])("treats %s as transient, so idempotent reads retry", (message) => {
+    expect(isTransientResetError(new Error(message))).toBe(true);
+    expect(isTransientResetError(new TypeError("fetch failed", { cause: new Error(message) }))).toBe(true);
   });
 });

@@ -66,6 +66,19 @@ export type FaultCommand = {
    */
   goawayIncludingStreams?: number[];
   /**
+   * GOAWAY these stream ordinals with `lastStreamID` INCLUDING the current
+   * stream, then still answer it with the baseline 200 echo: a graceful drain,
+   * as an edge (CloudFront, ALB, Envoy) sends when it recycles an idle or old
+   * connection. The client must wait for that response, not fail the request.
+   */
+  goawayIncludingThenRespondStreams?: number[];
+  /**
+   * Graceful GOAWAY covering these stream ordinals, then RST_STREAM(CANCEL)
+   * them without a response. Node surfaces that as a stream `close` with no
+   * `error`; the client must fail the request rather than wait forever.
+   */
+  goawayIncludingThenCancelStreams?: number[];
+  /**
    * RST_STREAM the request stream instead of responding.
    * `{ code }` is an nghttp2 error code (e.g. NGHTTP2_ENHANCE_YOUR_CALM = 11).
    * If `forPaths` is given, ONLY requests whose `:path` is in that list are
@@ -281,8 +294,23 @@ export async function startH2FaultServer(
         (cmd.goawayAfterStreams !== undefined &&
           myStreamOrdinal >= cmd.goawayAfterStreams)
       ) {
-        stream.session?.goaway(NGHTTP2_NO_ERROR, streamId);
+        // The peer drains and then drops the connection without answering:
+        // the ambiguous case, where the request may have been processed.
+        const drained = stream.session;
+        drained?.goaway(NGHTTP2_NO_ERROR, streamId);
+        setImmediate(() => drained?.destroy());
         return;
+      }
+
+      if (cmd.goawayIncludingThenCancelStreams?.includes(myStreamOrdinal)) {
+        stream.session?.goaway(NGHTTP2_NO_ERROR, streamId);
+        stream.close(http2.constants.NGHTTP2_CANCEL);
+        return;
+      }
+
+      if (cmd.goawayIncludingThenRespondStreams?.includes(myStreamOrdinal)) {
+        // Graceful drain: announce it, then still serve this stream below.
+        stream.session?.goaway(NGHTTP2_NO_ERROR, streamId);
       }
 
       // RST_STREAM with an explicit nghttp2 code (e.g. ENHANCE_YOUR_CALM=11).

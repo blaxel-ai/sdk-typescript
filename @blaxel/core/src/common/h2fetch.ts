@@ -605,11 +605,30 @@ function _h2Send(
 
     const onSessionClose = () => {
       rejectBeforeResponse(
-        markIfNeverProcessed(new Error("HTTP/2 session closed before response")),
+        markIfNeverProcessed(
+          new Error(
+            goawayLastStreamID === null
+              ? "HTTP/2 session closed before response"
+              : "HTTP/2 session sent GOAWAY before response",
+          ),
+        ),
       );
     };
-    const onSessionGoaway = (_errorCode?: number, lastStreamID?: number) => {
-      goawayLastStreamID = typeof lastStreamID === "number" ? lastStreamID : 0;
+    const onSessionGoaway = (errorCode?: number, lastStreamID?: number) => {
+      const id = typeof lastStreamID === "number" ? lastStreamID : 0;
+      // A peer may send several GOAWAYs while it drains (Envoy first announces
+      // 2^31-1, then the real last stream); the lowest one is binding.
+      goawayLastStreamID = goawayLastStreamID === null ? id : Math.min(goawayLastStreamID, id);
+      // A graceful GOAWAY (NO_ERROR) whose `lastStreamID` covers this stream is
+      // the peer promising to finish it (RFC 9113 §6.8): edges send one when
+      // they recycle an idle or old connection. Rejecting here threw away a
+      // request the server still processed (a create then left an orphan
+      // sandbox the caller never heard of), so keep waiting: the response, a
+      // stream error, the session closing, or a later GOAWAY that excludes this
+      // stream settles it.
+      if (errorCode === http2.constants.NGHTTP2_NO_ERROR && !streamWasNeverProcessed()) {
+        return;
+      }
       rejectBeforeResponse(
         markIfNeverProcessed(new Error("HTTP/2 session sent GOAWAY before response")),
       );
@@ -619,7 +638,7 @@ function _h2Send(
     };
 
     session.once("close", onSessionClose);
-    session.once("goaway", onSessionGoaway);
+    session.on("goaway", onSessionGoaway);
     session.once("error", onSessionError);
 
     abort = () => {
@@ -736,6 +755,22 @@ function _h2Send(
       cleanupBeforeResponseListeners();
       cleanupActiveRequest();
       reject(markIfNeverProcessed(err));
+    });
+
+    // A stream can end before any response without an `error` event: Node
+    // emits only `close` for a peer RST_STREAM(CANCEL) or NO_ERROR. Once a
+    // graceful GOAWAY keeps this request waiting, nothing else would settle it
+    // while another stream holds the session open, so fail it here. `error`,
+    // when there is one, fires first and has already settled the request. The
+    // check waits one turn so a session `close`/`error`/`goaway` fired by the
+    // same teardown settles it first, with its more precise error.
+    req.once("close", () => {
+      setImmediate(() => {
+        if (settled) return;
+        rejectBeforeResponse(
+          markIfNeverProcessed(new Error("HTTP/2 stream closed before response")),
+        );
+      });
     });
 
     if (body) {
