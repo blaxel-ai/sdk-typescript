@@ -91,7 +91,7 @@ describe('create with proxy', () => {
     const openaiRoute = proxyConfig?.routing?.find(r => r.destinations?.includes("api.openai.com"))
     expect(openaiRoute).toBeDefined()
     expect(openaiRoute?.headers?.["OpenAI-Organization"]).toBe("org-abc123")
-    expect(openaiRoute?.secrets).toEqual({ "openai-key": "sk-proj-test789" })
+    expect(openaiRoute?.secrets).toEqual({ "openai-key": expect.stringMatching(SEALED_SECRET) })
 
     expect(proxyConfig?.bypass).toContain("*.s3.amazonaws.com")
   })
