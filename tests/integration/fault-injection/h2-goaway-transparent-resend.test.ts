@@ -136,6 +136,29 @@ describe("GOAWAY refusing a stream: transparent re-send", () => {
     await next.text();
   });
 
+  it("fails a covered stream the peer cancels during a graceful drain", async () => {
+    // After a graceful GOAWAY the request waits for its response. If the peer
+    // then cancels that stream, Node emits `close` without `error`, and a
+    // second, slow stream keeps the session open: the request must fail at
+    // once instead of waiting for the session to go away.
+    server = await startH2FaultServer({
+      command: { goawayIncludingThenCancelStreams: [3], delayResponseMs: 2_000 },
+    });
+    const h2fetch = poolBackedFetch();
+    await warmSession(h2fetch);
+
+    const slow = h2fetch(new Request(`${server.url}/slow`));
+    const started = Date.now();
+    await expect(
+      h2fetch(new Request(`${server.url}/v0/sandboxes`, { method: "POST", body: "create-me" })),
+    ).rejects.toThrow("HTTP/2 stream closed before response");
+    expect(Date.now() - started).toBeLessThan(1_000);
+
+    const slowResponse = await slow;
+    expect(slowResponse.status).toBe(200);
+    await slowResponse.text();
+  });
+
   it("surfaces the error after a single re-send when the peer keeps draining", async () => {
     // Ordinal 2 is refused (triggering the re-send); ordinal 3 is the re-send,
     // the first stream of its fresh session, which the peer also GOAWAYs.

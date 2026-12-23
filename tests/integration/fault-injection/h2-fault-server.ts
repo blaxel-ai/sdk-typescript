@@ -73,6 +73,12 @@ export type FaultCommand = {
    */
   goawayIncludingThenRespondStreams?: number[];
   /**
+   * Graceful GOAWAY covering these stream ordinals, then RST_STREAM(CANCEL)
+   * them without a response. Node surfaces that as a stream `close` with no
+   * `error`; the client must fail the request rather than wait forever.
+   */
+  goawayIncludingThenCancelStreams?: number[];
+  /**
    * RST_STREAM the request stream instead of responding.
    * `{ code }` is an nghttp2 error code (e.g. NGHTTP2_ENHANCE_YOUR_CALM = 11).
    * If `forPaths` is given, ONLY requests whose `:path` is in that list are
@@ -293,6 +299,12 @@ export async function startH2FaultServer(
         const drained = stream.session;
         drained?.goaway(NGHTTP2_NO_ERROR, streamId);
         setImmediate(() => drained?.destroy());
+        return;
+      }
+
+      if (cmd.goawayIncludingThenCancelStreams?.includes(myStreamOrdinal)) {
+        stream.session?.goaway(NGHTTP2_NO_ERROR, streamId);
+        stream.close(http2.constants.NGHTTP2_CANCEL);
         return;
       }
 

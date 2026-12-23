@@ -757,6 +757,22 @@ function _h2Send(
       reject(markIfNeverProcessed(err));
     });
 
+    // A stream can end before any response without an `error` event: Node
+    // emits only `close` for a peer RST_STREAM(CANCEL) or NO_ERROR. Once a
+    // graceful GOAWAY keeps this request waiting, nothing else would settle it
+    // while another stream holds the session open, so fail it here. `error`,
+    // when there is one, fires first and has already settled the request. The
+    // check waits one turn so a session `close`/`error`/`goaway` fired by the
+    // same teardown settles it first, with its more precise error.
+    req.once("close", () => {
+      setImmediate(() => {
+        if (settled) return;
+        rejectBeforeResponse(
+          markIfNeverProcessed(new Error("HTTP/2 stream closed before response")),
+        );
+      });
+    });
+
     if (body) {
       req.end(body);
     } else {
