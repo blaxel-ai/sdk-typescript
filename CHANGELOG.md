@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.50](https://github.com/blaxel-ai/sdk-typescript/compare/v0.3.49...v0.3.50) (2026-12-24)
+
+
+### Bug Fixes
+
+* **sandbox:** stop queuing writeBinary behind the HTTP/2 upload limit ([#571](https://github.com/blaxel-ai/sdk-typescript/issues/571)) ([d04759a](https://github.com/blaxel-ai/sdk-typescript/commit/d04759a5dd7f5c63c85f5bdefc0a311a1f4b3d6b))
+
 ## [0.3.49](https://github.com/blaxel-ai/sdk-typescript/compare/v0.3.48...v0.3.49) (2026-12-23)
 
 
