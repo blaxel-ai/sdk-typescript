@@ -292,3 +292,43 @@ describe("SandboxFileSystem multipart upload", () => {
     expect(consoleError).toHaveBeenCalledWith("Failed to abort multipart upload:", abortFailure);
   });
 });
+
+describe("SandboxFileSystem writeBinary", () => {
+  afterEach(() => {
+    delete settings.config.maxConcurrentUploadH2Requests;
+  });
+
+  it("does not queue parallel writes behind the H2 upload cap", async () => {
+    // The FormData body never goes over the shared H2 session (h2Fetch falls
+    // back to globalThis.fetch), so the H2 upload cap must not serialize it.
+    settings.config.maxConcurrentUploadH2Requests = 2;
+    const filesystem = Object.create(SandboxFileSystem.prototype) as SandboxFileSystem;
+    const sandbox = {
+      h2Domain: "writebinary.test",
+      forceUrl: new URL("https://writebinary.test"),
+      headers: {},
+    };
+    Object.defineProperty(filesystem, "sandbox", { value: sandbox });
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const allStarted = deferred();
+    Object.defineProperty(filesystem, "h2Fetch", {
+      value: async () => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        if (inFlight === 5) allStarted.resolve();
+        await Promise.race([allStarted.promise, new Promise((resolve) => setTimeout(resolve, 50))]);
+        inFlight -= 1;
+        return new Response(JSON.stringify({ message: "ok" }), { status: 200 });
+      },
+    });
+
+    await Promise.all(
+      Array.from({ length: 5 }, (_, index) =>
+        filesystem.writeBinary(`/tmp/file-${index}.bin`, new Uint8Array([index])),
+      ),
+    );
+
+    expect(maxInFlight).toBe(5);
+  });
+});
