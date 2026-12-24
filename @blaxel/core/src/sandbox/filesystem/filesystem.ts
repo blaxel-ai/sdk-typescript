@@ -215,17 +215,15 @@ export class SandboxFileSystem extends SandboxAction {
       return await this.uploadWithMultipart(path, fileBlob, "0644");
     }
 
-    // Use regular upload for small files. Run the PUT under the same upload
-    // reliability wrapper as multipart parts: bound concurrency (ENG-2680) and
-    // retry transient connection resets (ECONNRESET/GOAWAY/ENHANCE_YOUR_CALM). A
-    // PUT of the same bytes to the same path is idempotent, so retry is safe.
-    // The FormData is rebuilt per attempt so a retried request has a fresh body.
+    // Use regular upload for small files. Retry transient connection resets
+    // (ECONNRESET/GOAWAY/ENHANCE_YOUR_CALM): a PUT of the same bytes to the same
+    // path is idempotent, so retry is safe. The FormData is rebuilt per attempt
+    // so a retried request has a fresh body.
     let url = `${this.url}/filesystem/${path}`;
     if (this.forcedUrl) {
       url = `${this.forcedUrl.toString()}/filesystem/${path}`;
     }
 
-    const h2Domain = this.sandbox?.h2Domain;
     const putOnce = async (): Promise<SuccessResponse> => {
       const formData = new FormData();
       formData.append("file", fileBlob, "test-binary.bin");
@@ -253,11 +251,11 @@ export class SandboxFileSystem extends SandboxAction {
       return await response.json() as SuccessResponse;
     };
 
-    // Acquire the upload slot per-attempt INSIDE the retry so the per-domain cap
-    // bounds in-flight streams, not retry sequences: the slot is released during
-    // backoff, so a failing PUT never pins a slot while it sleeps (Mendral review).
-    const putWithSlot = h2Domain ? () => withUploadSlot(h2Domain, putOnce) : putOnce;
-    return retryOnTransient(putWithSlot);
+    // No H2 upload slot here: the FormData body cannot be framed on the shared
+    // HTTP/2 session, so h2Fetch always sends it over globalThis.fetch on its own
+    // connection. Holding the per-domain upload slot (default 2) would only queue
+    // parallel writeBinary calls behind each other for no protection.
+    return retryOnTransient(putOnce);
   }
 
   /**
@@ -1054,8 +1052,9 @@ export class SandboxFileSystem extends SandboxAction {
           const end = Math.min(start + chunkSize, size);
           try {
             const chunk = await readChunk(start, end);
-            // Slot acquired per-attempt inside the retry (see writeBinary): bounds
-            // concurrent part streams, not retry sequences; freed during backoff.
+            // Slot acquired per-attempt inside the retry: bounds concurrent part
+            // streams, not retry sequences; freed during backoff so a failing
+            // part never pins a slot while it sleeps.
             const doPart = () => this.uploadPart(uploadId, partNumber, chunk);
             const partWithSlot = h2Domain ? () => withUploadSlot(h2Domain, doPart) : doPart;
             parts.push(await retryOnTransient(partWithSlot));
