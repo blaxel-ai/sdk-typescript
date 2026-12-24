@@ -41,6 +41,13 @@ export interface VolumeBinding {
   readOnly?: boolean; // Whether the volume is mounted as read-only
   type?: "persistent" | "ephemeral"; // Volume type, defaults to "persistent"
   sizeMb?: number; // Storage capacity in MB, required for ephemeral volumes
+  /**
+   * Ephemeral volumes only: volume template to start from, as `"name"` (its
+   * current version) or `"name:version"`. `sizeMb` is then how much the
+   * sandbox can write on top of the template's data. A host that lacks the
+   * template builds it first, which can take a while.
+   */
+  template?: string;
 }
 
 export type SandboxConfiguration = {
@@ -269,6 +276,11 @@ export function normalizeVolumes(volumes?: (VolumeBinding | VolumeAttachment)[])
           throw new Error(`Ephemeral volume '${volume.name}' must have a positive 'sizeMb': ${JSON.stringify(volume)}`);
         }
         volumeAttachment.sizeMb = volume.sizeMb;
+        if ('template' in volume && volume.template) {
+          volumeAttachment.template = volume.template;
+        }
+      } else if ('template' in volume && volume.template) {
+        throw new Error(`Volume '${volume.name}' has a template: only an ephemeral volume can start from one (type: "ephemeral")`);
       } else if ('sizeMb' in volume && typeof volume.sizeMb === 'number') {
         volumeAttachment.sizeMb = volume.sizeMb;
       }
