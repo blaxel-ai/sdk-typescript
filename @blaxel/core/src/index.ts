@@ -18,6 +18,7 @@ export * from "./image/index.js";
 export * from "./jobs/index.js";
 export * from "./mcp/index.js";
 export * from "./models/index.js";
+export * from "./proxy/index.js";
 export * from "./sandbox/index.js";
 export * from "./snapshot/index.js";
 export * from "./telemetry/telemetry.js";
