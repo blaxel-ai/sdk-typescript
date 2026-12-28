@@ -49,6 +49,8 @@ Opt-in suites, all off by default. Enable with `true` or `1`, e.g.
 | `RUN_SLOW_VOLUME_TESTS`      | `volume-behaviour.test.ts` > live grow, "volume state across a standby" (also needs `RUN_VOLUME_TESTS`) | Waits on resize propagation and a real idle standby (~30-60s each) |
 | `RUN_SLOW_VOLUME_PNPM`       | `volume-behaviour.test.ts` > "pnpm install on a volume" (also needs `RUN_VOLUME_TESTS`) | Installs public packages (~50k files), 3-5 minutes |
 | `RUN_FIREWALL_RULESET_TESTS` | `proxy/firewall.test.ts` > "no proxy bypass (firewall ruleset: proxy)" | Firewall rulesets are not enabled on mk3.1 hosts yet |
+| `RUN_PROXY_RESOURCE_TESTS`   | `proxies/proxies.test.ts` | Dedicated agent proxies are a preview feature that must be enabled for the workspace (contact Blaxel); a deploy takes a minute or more |
+| `RUN_PROXY_EGRESS_GATEWAY_TESTS` | `proxies/proxies.test.ts` > "with an egress gateway" (also needs `RUN_PROXY_RESOURCE_TESTS` and `BL_TEST_EGRESS_GATEWAY`) | Needs a deployed egress gateway in the default VPC and test region |
 
 ## Credential gates
 
@@ -60,6 +62,7 @@ These tests are skipped until the secret is provided.
 | `MORPH_API_KEY`                              | `codegen.test.ts` > "fastapply with Morph" |
 | `ANTHROPIC_API_KEY`                          | `proxy/claude.test.ts` |
 | `BL_TEST_GCS_BUCKET` + `GCSFUSE_SA_KEY_JSON` | `proxy/connect-tunnel.test.ts` > "gcsfuse with native HTTP/2" |
+| `BL_TEST_EGRESS_GATEWAY`                     | `proxies/proxies.test.ts` > "with an egress gateway" (with `RUN_PROXY_EGRESS_GATEWAY_TESTS`) |
 | `BL_CLIENT_CREDENTIALS`                      | `common/client-credentials-refresh.test.ts` |
 
 ## Adding a flag

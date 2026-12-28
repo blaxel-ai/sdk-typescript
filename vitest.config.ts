@@ -92,6 +92,14 @@ export default defineConfig({
       // firewall rulesets are not enabled on mk3.1 hosts yet (deployment fails
       // at the "lockdown" step).
       RUN_FIREWALL_RULESET_TESTS: process.env.RUN_FIREWALL_RULESET_TESTS ?? "false",
+      // proxies/proxies.test.ts: dedicated agent proxies (create, deploy,
+      // reset, delete). A preview feature that must be enabled for the
+      // workspace; a deploy also takes a minute or more.
+      RUN_PROXY_RESOURCE_TESTS: process.env.RUN_PROXY_RESOURCE_TESTS ?? "false",
+      // proxies/proxies.test.ts > "with an egress gateway" (also needs
+      // RUN_PROXY_RESOURCE_TESTS): needs an egress gateway already deployed in
+      // the default VPC and test region, named by BL_TEST_EGRESS_GATEWAY.
+      RUN_PROXY_EGRESS_GATEWAY_TESTS: process.env.RUN_PROXY_EGRESS_GATEWAY_TESTS ?? "false",
 
       // Credential gates (default "", i.e. skipped until provided) ---------
       // codegen.test.ts > "fastapply with Relace": third-party Relace API key.
@@ -105,6 +113,9 @@ export default defineConfig({
       // bucket plus a service-account key to mount it over the tunnel.
       BL_TEST_GCS_BUCKET: process.env.BL_TEST_GCS_BUCKET ?? "",
       GCSFUSE_SA_KEY_JSON: process.env.GCSFUSE_SA_KEY_JSON ?? "",
+      // proxies/proxies.test.ts > "with an egress gateway": name of a deployed
+      // egress gateway of the default VPC.
+      BL_TEST_EGRESS_GATEWAY: process.env.BL_TEST_EGRESS_GATEWAY ?? "",
     },
     benchmark: {
       include: ['tests/benchmarks/**/*.bench.ts'],
