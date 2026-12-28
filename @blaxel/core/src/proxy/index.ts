@@ -41,11 +41,10 @@ export type ProxyCreateConfiguration = {
    */
   region?: string;
   /**
-   * Name of an egress gateway of the proxy's VPC. The proxy's outbound
-   * traffic then leaves through that gateway, from its dedicated IPs, so
-   * destinations can allowlist them. Fixed at creation. A workspace or API
-   * version without egress gateway support for proxies refuses a create that
-   * sets it.
+   * Reserved: the API refuses a create that sets it until egress gateway
+   * support for proxies is released. It will name an egress gateway of the
+   * proxy's VPC that the proxy's outbound traffic leaves through, from its
+   * dedicated IPs. Fixed at creation.
    */
   egressGateway?: string;
   /**
@@ -79,8 +78,6 @@ export type ProxyCreateConfiguration = {
  * `leafCertificateLifetime` change; other spec fields are fixed at creation.
  */
 export type ProxyUpdateConfiguration = {
-  /** Human-readable name for display in the UI, max 63 characters. */
-  displayName?: string;
   /**
    * New certificate lifetime, from 1h to 168h. On a DEPLOYED proxy this
    * restarts the proxy: the call returns with status DEPLOYING, and the
@@ -118,9 +115,7 @@ function writableBody(proxy: Proxy): ProxyWritable {
 /**
  * A dedicated agent proxy: a proxy of one VPC, in one region, that injects
  * workspace secrets into the outbound requests of the sandboxes that use it.
- * A sandbox uses it by setting `network.proxy.name` to the proxy's name. Set
- * `egressGateway` at creation to send the proxy's outbound traffic through an
- * egress gateway and its dedicated IPs.
+ * A sandbox uses it by setting `network.proxy.name` to the proxy's name.
  *
  * Every region of the default VPC also has a default proxy, named
  * `default-<region>`, listed even before it is deployed.
@@ -133,7 +128,6 @@ function writableBody(proxy: Proxy): ProxyWritable {
  * const proxy = await ProxyInstance.createIfNotExists({
  *   name: "my-proxy",
  *   region: "us-pdx-1",
- *   egressGateway: "my-gateway",
  * });
  * await proxy.deploy();
  * await ProxyInstance.waitForStatus(proxy.name, ["DEPLOYED"]);
@@ -301,7 +295,8 @@ export class ProxyInstance {
 
   /**
    * Update a proxy: reads it, applies the given fields, and writes it back.
-   * Only `leafCertificateLifetime` (and the display name) can change. A
+   * Only `leafCertificateLifetime` can change; renaming a proxy means deleting
+   * and recreating it. A
    * DEPLOYED proxy restarts and comes back with status DEPLOYING; one
    * deploying or being deleted is refused with HTTP 409.
    */
@@ -312,7 +307,6 @@ export class ProxyInstance {
   ): Promise<ProxyInstance> {
     const current = await ProxyInstance.get(proxyName, vpcName);
     const body = writableBody(current.proxy);
-    if (updates.displayName !== undefined) body.metadata.displayName = updates.displayName;
     if (updates.leafCertificateLifetime !== undefined) {
       body.spec.leafCertificateLifetime = updates.leafCertificateLifetime;
     }

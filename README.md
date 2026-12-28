@@ -469,16 +469,15 @@ await volume.delete();
 
 #### Dedicated agent proxies
 
-A dedicated agent proxy injects workspace secrets into the outbound requests of the sandboxes that use it, and can send their traffic out through an egress gateway and its dedicated IPs. Dedicated agent proxies are a preview feature: contact Blaxel to enable it for your workspace.
+A dedicated agent proxy injects workspace secrets into the outbound requests of the sandboxes that use it. Dedicated agent proxies are a preview feature: contact Blaxel to enable it for your workspace.
 
 ```typescript
 import { ProxyInstance, SandboxInstance } from "@blaxel/core";
 
-// Create a proxy in the default VPC, leaving through an egress gateway
+// Create a proxy in the default VPC
 const proxy = await ProxyInstance.createIfNotExists({
   name: "my-proxy",
   region: "us-pdx-1",
-  egressGateway: "my-gateway", // optional, fixed at creation
 });
 
 // Deploy it ahead of its first use, and wait until it runs
@@ -493,7 +492,7 @@ const sandbox = await SandboxInstance.create({
 
 // List the proxies of the default VPC (or of every VPC with no argument)
 for (const p of await ProxyInstance.list("default")) {
-  console.log(p.name, p.status, p.egressGateway);
+  console.log(p.name, p.status, p.region);
 }
 
 // Stop it: it stays DEACTIVATED until deployed again
