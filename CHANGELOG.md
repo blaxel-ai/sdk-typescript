@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.51](https://github.com/blaxel-ai/sdk-typescript/compare/v0.3.50...v0.3.51) (2026-12-28)
+
+
+### Features
+
+* **proxy:** manage dedicated agent proxies ([#573](https://github.com/blaxel-ai/sdk-typescript/issues/573)) ([7be15a6](https://github.com/blaxel-ai/sdk-typescript/commit/7be15a66c91bb255970bfe8831a616eace24e1f4))
+
 ## [0.3.50](https://github.com/blaxel-ai/sdk-typescript/compare/v0.3.49...v0.3.50) (2026-12-24)
 
 
