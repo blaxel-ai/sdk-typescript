@@ -467,6 +467,45 @@ await VolumeInstance.delete("my-volume");
 await volume.delete();
 ```
 
+#### Dedicated agent proxies
+
+A dedicated agent proxy injects workspace secrets into the outbound requests of the sandboxes that use it. Dedicated agent proxies are a preview feature: contact Blaxel to enable it for your workspace.
+
+```typescript
+import { ProxyInstance, SandboxInstance } from "@blaxel/core";
+
+// Create a proxy in the default VPC
+const proxy = await ProxyInstance.createIfNotExists({
+  name: "my-proxy",
+  region: "us-pdx-1",
+});
+
+// Deploy it ahead of its first use, and wait until it runs
+await proxy.deploy();
+await proxy.waitForStatus(["DEPLOYED"], { timeoutMs: 180_000 });
+
+// Point a sandbox at it
+const sandbox = await SandboxInstance.create({
+  region: "us-pdx-1",
+  network: { proxy: { name: "my-proxy" } },
+});
+
+// List the proxies of the default VPC (or of every VPC with no argument)
+for (const p of await ProxyInstance.list("default")) {
+  console.log(p.name, p.status, p.region);
+}
+
+// Stop it: it stays DEACTIVATED until deployed again
+await proxy.reset();
+
+// Delete it once no sandbox uses it (refused with HTTP 409 until then,
+// including while a sandbox is still being deleted)
+await sandbox.delete();
+await ProxyInstance.delete("my-proxy");
+```
+
+Each call throws on an API error, such as HTTP 409 for a duplicate name or for a delete while a sandbox still uses the proxy. The static methods take the VPC name as an optional last argument (`vpcName` in the `create()` configuration), `"default"` when left out.
+
 ### Batch jobs
 
 Blaxel lets you support agentic workflows by offloading asynchronous batch processing tasks to its scalable infrastructure, where they can run in parallel. Jobs can run multiple times within a single execution and accept optional input parameters.
