@@ -2,10 +2,10 @@
  * @vitest-environment node
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import AdmZip from "adm-zip";
 import { tmpdir } from "os";
-import { join } from "path";
+import { basename, dirname, join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Sandbox } from "../client/types.gen.js";
 import { settings } from "../common/settings.js";
@@ -503,6 +503,37 @@ describe("ImageInstanceInstance.writeTemp", () => {
     } finally {
       if (buildDir) {
         rmSync(join(buildDir, ".."), { recursive: true, force: true });
+      }
+    }
+  });
+});
+
+describe("ImageInstanceInstance.writeTemp predictable path", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("does not reuse a pre-created blaxel-image folder", () => {
+    const now = 1700000000000;
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    const image = ImageInstance.fromRegistry("python:3.11");
+    const planted = join(tmpdir(), `blaxel-image-${now}`);
+    mkdirSync(join(planted, `image-${image.hash}`), { recursive: true });
+    let buildDir: string | null = null;
+
+    try {
+      buildDir = image.writeTemp();
+      const tempRoot = dirname(buildDir);
+      expect(tempRoot).not.toBe(planted);
+      expect(dirname(tempRoot)).toBe(tmpdir());
+      expect(basename(tempRoot)).toMatch(/^blaxel-image-/);
+      expect(statSync(tempRoot).mode & 0o777).toBe(0o700);
+      expect(readdirSync(planted)).toEqual([`image-${image.hash}`]);
+      expect(readdirSync(join(planted, `image-${image.hash}`))).toEqual([]);
+    } finally {
+      rmSync(planted, { recursive: true, force: true });
+      if (buildDir && dirname(buildDir) !== planted) {
+        rmSync(dirname(buildDir), { recursive: true, force: true });
       }
     }
   });

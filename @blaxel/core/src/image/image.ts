@@ -847,8 +847,8 @@ export class ImageInstance {
    */
   writeTemp(): string {
     ensureNodeEnvironment();
-    const tempDir = path!.join(os!.tmpdir(), `blaxel-image-${Date.now()}`);
-    fs!.mkdirSync(tempDir, { recursive: true });
+    // mkdtemp creates a fresh, randomly named folder with mode 0o700.
+    const tempDir = fs!.mkdtempSync(path!.join(os!.tmpdir(), "blaxel-image-"));
     return this.write(tempDir);
   }
 

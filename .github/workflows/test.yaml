@@ -122,6 +122,10 @@ jobs:
         working-directory: '@blaxel/core'
         run: npx vitest run --config vitest.config.ts src/sandbox/process
 
+      - name: Run image build context tests
+        working-directory: '@blaxel/core'
+        run: npx vitest run --config vitest.config.ts src/image/image.test.ts
+
       # Device-mode refresh token rotation against a loopback token server and a temp HOME.
       - name: Run refresh token rotation tests
         working-directory: '@blaxel/core'
