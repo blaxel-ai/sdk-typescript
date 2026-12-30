@@ -88,6 +88,9 @@ export default defineConfig({
       RUN_SLOW_VOLUME_TESTS: process.env.RUN_SLOW_VOLUME_TESTS ?? "false",
       // volume-behaviour.test.ts > pnpm: installs ~50k files, ~3-5 minutes.
       RUN_SLOW_VOLUME_PNPM: process.env.RUN_SLOW_VOLUME_PNPM ?? "false",
+      // volume-behaviour.test.ts > "a big, full volume on a fresh sandbox":
+      // writes and reads back 200k files (~3.8 GiB), 10-30 minutes.
+      RUN_SLOW_VOLUME_BIG: process.env.RUN_SLOW_VOLUME_BIG ?? "false",
       // proxy/firewall.test.ts > "no proxy bypass (firewall ruleset: proxy)":
       // firewall rulesets are not enabled on mk3.1 hosts yet (deployment fails
       // at the "lockdown" step).
