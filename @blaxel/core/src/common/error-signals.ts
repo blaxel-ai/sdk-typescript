@@ -20,6 +20,16 @@ function bodySources(body: unknown): Record<string, unknown>[] {
   return [asRecord(record.error), record, asRecord(record.details)];
 }
 
+// The registered string code: `error_code` (sent next to `code`, which holds the
+// HTTP status on most /v0 bodies), else a string `code`.
+export function registeredCode(body: unknown): string | undefined {
+  const record = asRecord(body);
+  const sources = [record, asRecord(record.error), asRecord(record.details)];
+  const registered = sources.map((source) => source.error_code).find((value) => typeof value === "string" && value);
+  const code = sources.slice(0, 2).map((source) => source.code).find((value) => typeof value === "string" && value);
+  return typeof registered === "string" ? registered : typeof code === "string" ? code : undefined;
+}
+
 export function shouldRetrySignal(headers: HeaderSource, body: unknown): boolean | undefined {
   const header = headers?.get("x-should-retry")?.trim().toLowerCase();
   if (header === "true" || header === "false") return header === "true";
