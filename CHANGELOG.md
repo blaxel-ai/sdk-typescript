@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.52](https://github.com/blaxel-ai/sdk-typescript/compare/v0.3.51...v0.3.52) (2026-12-30)
+
+
+### Bug Fixes
+
+* **image:** create the build temp folder with mkdtemp ([#575](https://github.com/blaxel-ai/sdk-typescript/issues/575)) ([80aa2b4](https://github.com/blaxel-ai/sdk-typescript/commit/80aa2b4fe14f1e1131e10015d72d107d9e20c0a1))
+
 ## [0.3.51](https://github.com/blaxel-ai/sdk-typescript/compare/v0.3.50...v0.3.51) (2026-12-28)
 
 
