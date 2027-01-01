@@ -145,7 +145,10 @@ export type SandboxCreateConfiguration = {
   labels?: Record<string, string>;
   /** Kernel selection arguments (such as `tun` or `iptables`). Immutable after creation. */
   extraArgs?: Record<string, string>;
-  /** Caller-owned identifier to find the sandbox again with `SandboxInstance.getByExternalId()`: letters, digits and hyphens, at most 64 characters. */
+  /**
+   * Caller-owned identifier to find the sandbox again with `SandboxInstance.getByExternalId()`: letters, digits and hyphens, at most 64 characters.
+   * Without a `name`, `SandboxInstance.createIfNotExists()` reuses the live sandbox holding it, and concurrent calls create only one.
+   */
   externalId?: string;
   /** Seconds the sandbox gets after SIGTERM to exit before it is deleted. Defaults to 0. */
   terminationGracePeriodSeconds?: number;
