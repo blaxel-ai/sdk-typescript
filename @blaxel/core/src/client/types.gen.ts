@@ -1122,11 +1122,11 @@ export type ExpirationPolicy = {
 };
 
 /**
- * Firewall configuration specifying which network lockdown rulesets to apply. Valid rulesets are "default" (no-op), "proxy" (restrict egress to proxy), and "dedicated-ip" (restrict egress to dedicated IP gateway).
+ * Firewall configuration specifying which network lockdown rulesets to apply. Valid rulesets are "default" (no-op), "proxy" (restrict egress to proxy), and "dedicated-ip" (restrict egress to dedicated IP gateway), plus the "no-dns" token, which with "proxy" also blocks the platform DNS resolver.
  */
 export type FirewallConfig = {
     /**
-     * List of firewall rulesets to apply. Valid values: "default" (no-op), "proxy" (restrict egress to proxy), "dedicated-ip" (restrict egress to dedicated IP gateway).
+     * List of firewall rulesets to apply. Valid values: "default" (no-op), "proxy" (restrict egress to proxy), "dedicated-ip" (restrict egress to dedicated IP gateway), and "no-dns" (with "proxy", also block the platform DNS resolver, so the sandbox cannot resolve names itself; not with "dedicated-ip").
      */
     rulesets?: Array<string>;
 };
@@ -4246,7 +4246,7 @@ export type PrivateLocation = {
 };
 
 /**
- * Dedicated agent proxy of a VPC, in one region. It injects workspace secrets into the outbound requests of the sandboxes that use it. Every region of the default VPC has a default proxy, named default-<region>, listed even before it is deployed. Its status is DEACTIVATED until a deploy is requested, while the workspace turns its proxies off (workspace setting runtime.sandbox.proxyMode "off") and once it is reset (until it is deployed again), DEPLOYING while it starts, DEPLOYED once it runs, FAILED when it could not be started or stopped running (deploy it again), DELETING while it is being deleted. A DEPLOYED proxy with upgradeAvailable runs an older version of the proxy than the one deployed today: upgrade it to restart it on the current version.
+ * Dedicated agent proxy of a VPC, in one region. It injects workspace secrets into the outbound requests of the sandboxes that use it. Every region of the default VPC has a default proxy, named default-<region>, listed even before it is deployed. Its status is DEACTIVATED until a deploy is requested, while the workspace turns its proxies off (workspace setting runtime.sandbox.proxyMode "lockdown") and once it is reset (until it is deployed again), DEPLOYING while it starts, DEPLOYED once it runs, FAILED when it could not be started or stopped running (deploy it again), DELETING while it is being deleted. A DEPLOYED proxy with upgradeAvailable runs an older version of the proxy than the one deployed today: upgrade it to restart it on the current version.
  */
 export type Proxy = {
     /**
@@ -4263,7 +4263,7 @@ export type Proxy = {
 };
 
 /**
- * Dedicated agent proxy of a VPC, in one region. It injects workspace secrets into the outbound requests of the sandboxes that use it. Every region of the default VPC has a default proxy, named default-<region>, listed even before it is deployed. Its status is DEACTIVATED until a deploy is requested, while the workspace turns its proxies off (workspace setting runtime.sandbox.proxyMode "off") and once it is reset (until it is deployed again), DEPLOYING while it starts, DEPLOYED once it runs, FAILED when it could not be started or stopped running (deploy it again), DELETING while it is being deleted. A DEPLOYED proxy with upgradeAvailable runs an older version of the proxy than the one deployed today: upgrade it to restart it on the current version.
+ * Dedicated agent proxy of a VPC, in one region. It injects workspace secrets into the outbound requests of the sandboxes that use it. Every region of the default VPC has a default proxy, named default-<region>, listed even before it is deployed. Its status is DEACTIVATED until a deploy is requested, while the workspace turns its proxies off (workspace setting runtime.sandbox.proxyMode "lockdown") and once it is reset (until it is deployed again), DEPLOYING while it starts, DEPLOYED once it runs, FAILED when it could not be started or stopped running (deploy it again), DELETING while it is being deleted. A DEPLOYED proxy with upgradeAvailable runs an older version of the proxy than the one deployed today: upgrade it to restart it on the current version.
  */
 export type ProxyWritable = {
     metadata: ProxyMetadataWritable;
@@ -4406,7 +4406,7 @@ export type ProxySecretRef = {
  */
 export type ProxySpec = {
     /**
-     * Not supported yet: a create that sets it is refused. Reserved for the egress gateway the proxy will leave from
+     * Egress gateway of the proxy's VPC that the proxy's outbound traffic leaves through, so upstream services see the gateway's dedicated IPs. The gateway must be in the proxy's region and DEPLOYED, and the workspace needs the dedicated IPs feature. Fixed at creation.
      */
     egressGateway?: string;
     /**
@@ -4436,7 +4436,7 @@ export type ProxySpec = {
  */
 export type ProxySpecWritable = {
     /**
-     * Not supported yet: a create that sets it is refused. Reserved for the egress gateway the proxy will leave from
+     * Egress gateway of the proxy's VPC that the proxy's outbound traffic leaves through, so upstream services see the gateway's dedicated IPs. The gateway must be in the proxy's region and DEPLOYED, and the workspace needs the dedicated IPs feature. Fixed at creation.
      */
     egressGateway?: string;
     /**
@@ -6577,9 +6577,9 @@ export type WorkspaceSandboxSettings = {
      */
     disableProcessLogging?: boolean;
     /**
-     * How sandboxes of this workspace use the network proxy. "default": a sandbox runs through the proxy only when it sets network proxy settings (spec.network.proxy or domain filters). "forced": every sandbox created in the workspace runs through the proxy, including one that sets no network proxy settings, and gets the "proxy" firewall ruleset (spec.network.firewall.rulesets) whatever it asks for: outbound traffic that does not go through the proxy is dropped, except to private addresses. That covers non-HTTP traffic, destinations listed in spec.network.proxy.bypass, and a sandbox whose proxy variables were changed. An update cannot take a sandbox off the proxy. A sandbox is forked only to another sandbox, and only when it already runs through the proxy behind the "proxy" firewall ruleset: its fork is then forced too and starts with the same firewall. Every other fork is refused: a fork to an application, and a fork of a sandbox that does not run through the proxy, has no "proxy" firewall ruleset or has an egress gateway, such as one created before the mode. A sandbox created in the workspace cannot name an egress gateway (spec.network.egress.gateway), whose traffic would not go through the proxy: the creation is refused. Sandboxes that already exist when the mode changes are left as they are. A change of mode can take a few minutes to reach sandbox creation: a sandbox created in that time may still follow the previous mode, and it keeps what it was created with, so read its spec.network.proxy.forced to check. "off": the workspace's dedicated proxies are stopped (their workloads are removed, the proxies and their settings are kept) and nothing deploys one; a sandbox with network proxy settings (spec.network.proxy) is refused when it is created or updated, never run without its proxy, and going back to another mode deploys the stopped proxies again. Preview: "off" requires dedicated proxies to be enabled for the workspace. Left out of an update, the stored mode is kept: send "default" to go back.
+     * How sandboxes of this workspace use the network proxy. "default": a sandbox runs through the proxy only when it sets network proxy settings (spec.network.proxy or domain filters). "forced": every sandbox created in the workspace runs through the proxy, including one that sets no network proxy settings, and gets the "proxy" firewall ruleset (spec.network.firewall.rulesets) whatever it asks for: outbound traffic that does not go through the proxy is dropped, except to private addresses. That covers non-HTTP traffic, destinations listed in spec.network.proxy.bypass, and a sandbox whose proxy variables were changed. An update cannot take a sandbox off the proxy. A sandbox is forked only to another sandbox, and only when it already runs through the proxy behind the "proxy" firewall ruleset: its fork is then forced too and starts with the same firewall. Every other fork is refused: a fork to an application, and a fork of a sandbox that does not run through the proxy, has no "proxy" firewall ruleset or has an egress gateway, such as one created before the mode. A sandbox created in the workspace cannot name an egress gateway (spec.network.egress.gateway), whose traffic would not go through the proxy: the creation is refused. Sandboxes that already exist when the mode changes are left as they are. A change of mode can take a few minutes to reach sandbox creation: a sandbox created in that time may still follow the previous mode, and it keeps what it was created with, so read its spec.network.proxy.forced to check. "lockdown": an emergency stop. The workspace's dedicated proxies are stopped (their workloads are removed, the proxies and their settings are kept) and nothing deploys one; a sandbox with network proxy settings (spec.network.proxy) is refused when it is created or updated, never run without its proxy, and going back to another mode deploys the stopped proxies again. "off" is the former name of "lockdown": it is still accepted, and a workspace saved with it returns it until its next update. Preview: "lockdown" requires dedicated proxies to be enabled for the workspace. Left out of an update, the stored mode is kept: send "default" to go back.
      */
-    proxyMode?: 'default' | 'forced' | 'off';
+    proxyMode?: 'default' | 'forced' | 'lockdown' | 'off';
 };
 
 /**
@@ -13348,4 +13348,3 @@ export type ClientOptions = {
 };
 export type DriveStateWritable = DriveState;
 export type ImageSummarySpecWritable = Record<string, never>;
-export type KmsoidcWritable = Record<string, never>;
